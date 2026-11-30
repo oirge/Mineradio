@@ -106,8 +106,10 @@ const UPDATE_VERIFY_CHUNK_BYTES = 1024 * 1024;
 const PATCH_ALLOWED_ROOTS = new Set(['public', 'desktop', 'build']);
 const PATCH_ALLOWED_FILES = new Set(['server.js', 'package.json', 'package-lock.json']);
 const UPDATE_FALLBACK_NOTES = [
-  'Windows 播放器启动时由本地服务直接绑定端口，省去一次探测绑定；端口占用时继续选择下一个可用端口。',
-  '修复 Folia 快速切换中英文时，较早请求的词表迟到而让界面短暂切回旧语言的问题。',
+  '加快 Windows 打开主窗口和首页的速度，按需恢复已保存的设置。',
+  '加快已索引本地曲库的恢复，尤其是分布在多个文件夹的大曲库。',
+  '减少记住 Folia 时的重复界面初始化，更快进入歌词页。',
+  'DIY 设置面板在首次展开时准备液态玻璃效果，减少启动时的绘制开销。',
 ];
 const updateDownloadJobs = new Map();
 const installerReusePromises = new Map();

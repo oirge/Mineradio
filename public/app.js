@@ -201,6 +201,11 @@ var PERSISTENT_UI_STATE_KEYS = [
 // 主窗口设置面板的语言层只翻译固定 UI 文案。歌曲名、歌单名、路径、设备名和插件元数据
 // 不在这里登记，因此不会被语言切换改写。
 var UI_LANGUAGE_PAIRS = [
+  ['加快 Windows 启动、曲库恢复和 Folia 首屏。', 'Faster Windows startup, library restore, and Folia loading.'],
+  ['加快 Windows 打开主窗口和首页的速度，按需恢复已保存的设置。', 'The Windows main window and Home open sooner, with saved settings restored as needed.'],
+  ['加快已索引本地曲库的恢复，尤其是分布在多个文件夹的大曲库。', 'Indexed local libraries restore faster, especially large libraries spread across multiple folders.'],
+  ['减少记住 Folia 时的重复界面初始化，更快进入歌词页。', 'The remembered Folia interface opens its lyrics view sooner by skipping redundant setup.'],
+  ['DIY 设置面板在首次展开时准备液态玻璃效果，减少启动时的绘制开销。', 'The DIY settings panel prepares its liquid-glass effect the first time it opens, reducing startup rendering work.'],
   ['优化 Windows 启动流程，修复 Folia 语言切换。', 'Improved Windows startup and fixed Folia language switching.'],
   ['Windows 播放器启动时由本地服务直接绑定端口，省去一次探测绑定；端口占用时继续选择下一个可用端口。', 'The Windows player binds its local service directly instead of probing the port first. If the port is occupied, it still tries the next available one.'],
   ['修复 Folia 快速切换中英文时，较早请求的词表迟到而让界面短暂切回旧语言的问题。', 'Folia keeps the latest language choice when a dictionary from an earlier switch finishes loading late.'],
@@ -2125,7 +2130,7 @@ var smoothWheelScrollBound = false;
 var coverProcessToken = 0, aiDepthPipeline = null, aiDepthReady = false, aiDepthBusy = false, aiDepthFailUntil = 0;
 var coverDepthCache = Object.create(null), coverDepthCacheKeys = [], coverDepthCacheKeysHead = 0;
 var aiDepthLastRunAt = 0, aiDepthMinGapMs = 18000;
-var APP_VERSION = '2.8.2';
+var APP_VERSION = '2.8.3';
 var updatePreviewState = {
   visible: true,
   open: false,
@@ -2178,10 +2183,12 @@ var updatePreviewState = {
   lastContentSignature: '',
   lastClassSignature: '',
   lastProgressSignature: '',
-  hero: '优化 Windows 启动流程，修复 Folia 语言切换。',
+  hero: '加快 Windows 启动、曲库恢复和 Folia 首屏。',
   notes: [
-    'Windows 播放器启动时由本地服务直接绑定端口，省去一次探测绑定；端口占用时继续选择下一个可用端口。',
-    '修复 Folia 快速切换中英文时，较早请求的词表迟到而让界面短暂切回旧语言的问题。'
+    '加快 Windows 打开主窗口和首页的速度，按需恢复已保存的设置。',
+    '加快已索引本地曲库的恢复，尤其是分布在多个文件夹的大曲库。',
+    '减少记住 Folia 时的重复界面初始化，更快进入歌词页。',
+    'DIY 设置面板在首次展开时准备液态玻璃效果，减少启动时的绘制开销。'
   ]
 };
 function readSavedVolume() {
