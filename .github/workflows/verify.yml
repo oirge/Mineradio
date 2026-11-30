@@ -52,8 +52,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $hashes = [ordered]@{
-            '2.7.9' = '8c1baa2f2594f5230cd0b300597675521f83a117445ff092a7a13e0da52de00d'
-            '2.8.0' = '8d8f4ad44b42fa87c1fdfae088c9ad08669e2d23ed8fc3e07ef025f621f1c734'
+            '2.8.1' = '5f972cc6d5e97835aed80f93cdeea778f7bc0f8c6baca008593f6df187d584df'
+            '2.8.2' = '66eba625b9f0df2e66249c9c03af0fce1ffa3723ea117cd4df4c32a4642460cd'
           }
           $seven = Join-Path $env:ProgramFiles '7-Zip\7z.exe'
           foreach ($version in $hashes.Keys) {
@@ -74,7 +74,7 @@ jobs:
           exit 0
       - name: Measure native startup and playback
         shell: pwsh
-        run: python scripts/measure-native-startup.py --releases "$env:RUNNER_TEMP/mineradio-startup" --output artifacts/ui-language/native-startup
+        run: python scripts/measure-native-startup.py --releases "$env:RUNNER_TEMP/mineradio-startup" --baseline 2.8.1 --candidate 2.8.2 --output artifacts/ui-language/native-startup
       - uses: actions/upload-artifact@v4
         if: always()
         with:
