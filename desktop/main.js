@@ -57,9 +57,9 @@ const {
   DEFAULT_GPU_FAILURE_THRESHOLD,
   GPU_RECOVERY_STABLE_MS,
   describeGpuMode,
+  finishGpuRecoveryProbe,
   gpuSwitchesForMode,
   noteGpuFailure,
-  noteGpuRecoverySuccess,
   normalizeGpuMode,
   OPT_IN_GPU_SWITCHES,
   resolveGpuMode,
@@ -353,6 +353,10 @@ function handleGpuProcessGone(reason, exitCode) {
     console.warn(`GPU 进程异常退出（${reason || 'unknown'}），当前档位由 MINERADIO_GPU_MODE 指定，不自动降档。`);
     return;
   }
+  if (activeGpuMode === 'software') {
+    console.warn(`软件合成进程异常退出（${reason || 'unknown'}）。`);
+    return;
+  }
   // 即使这次失败写盘不成功，迟到的稳定计时器也不能把它判为硬件恢复成功。
   gpuRecoveryStabilityFailed = true;
   if (gpuRecoveryStabilityTimer) {
@@ -405,19 +409,34 @@ app.on('gpu-info-update', () => {
     if (appQuitting || gpuGuardRelaunching || gpuRecoveryStabilityFailed || activeGpuMode !== 'compatible') return;
     try {
       const status = app.getGPUFeatureStatus();
-      const state = noteGpuRecoverySuccess(readDesktopShellSettings(), {
+      const state = finishGpuRecoveryProbe(readDesktopShellSettings(), {
         mode: activeGpuMode,
         at: Date.now(),
         hardwareAccelerated: /^enabled(?:_|$)/.test(String(status.gpu_compositing || '')),
       });
       if (!state) return;
       writeDesktopShellSettings(state);
-      console.log('GPU 兼容硬件试运行稳定，已恢复硬件加速。');
+      if (state.gpuMode === 'compatible') console.log('GPU 兼容硬件试运行稳定，已恢复硬件加速。');
+      else console.log('GPU 硬件合成仍不可用，冷却后会在下次启动时重试。');
     } catch (e) {
       console.warn('GPU 恢复确认失败，保留软件回退：', e.message);
     }
   }, GPU_RECOVERY_STABLE_MS);
   if (typeof gpuRecoveryStabilityTimer.unref === 'function') gpuRecoveryStabilityTimer.unref();
+});
+
+app.on('will-quit', () => {
+  if (!gotSingleInstanceLock || !gpuGuardDecision.recoveryProbe || gpuRecoveryStabilityFailed
+    || activeGpuMode !== 'compatible') return;
+  try {
+    // 正常退出只结束试运行，保留本次探测时间作为冷却起点。
+    const saved = readDesktopShellSettings();
+    if (saved.gpuMode === 'software' && saved.gpuRecoveryPending === true) {
+      writeDesktopShellSettings({ gpuRecoveryPending: false });
+    }
+  } catch (e) {
+    console.warn('GPU 试运行退出记录写盘失败：', e.message);
+  }
 });
 
 const LOCAL_LIBRARY_EXTS = new Set([

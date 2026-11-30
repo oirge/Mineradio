@@ -212,7 +212,22 @@ test('实际仍为软件合成时不把试运行标记为硬件成功', () => {
   h.emit('gpu-info-update');
   h.flush();
   assert.equal(h.saved().gpuMode, 'software');
-  assert.equal(h.calls.writes.length, 1);
+  assert.equal(h.saved().gpuRecoveryPending, false);
+  assert.equal(h.calls.writes.length, 2);
+  assert.equal(h.calls.relaunch, 0);
+});
+
+test('试运行期间正常退出后按原时点计算冷却，不把它误作崩溃', () => {
+  const h = createStartupHarness({ saved: { gpuMode: 'software' } });
+  const startedAt = h.saved().gpuRecoveryAt;
+  h.ctx.appQuitting = true;
+  h.emit('will-quit');
+  assert.equal(h.saved().gpuMode, 'software');
+  assert.equal(h.saved().gpuRecoveryPending, false);
+  assert.equal(h.saved().gpuRecoveryAt, startedAt);
+  const next = createStartupHarness({ saved: h.saved(), at: startedAt + gpuGuard.GPU_RECOVERY_RETRY_DELAY_MS });
+  assert.equal(next.mode(), 'compatible');
+  assert.equal(next.saved().gpuRecoveryAttempts, 2);
 });
 
 test('多次失败的存档冷却后仍自动恢复，主进程仅依赖硬件功能状态而无需显卡型号', () => {
@@ -363,7 +378,7 @@ test('relaunch 抛异常时不 quit，也把重启标记退回去', () => {
   assert.equal(h.ctx.gpuGuardRelaunching, false, '标记不退回就会永久锁死后续恢复');
 });
 
-test('已经在最低档反复崩溃只累计，不再重启', () => {
+test('软件合成进程崩溃不刷新硬件故障冷却，也不重启', () => {
   const h = createGpuHarness({
     mode: 'software',
     saved: { gpuMode: 'software', gpuFailureMode: 'software', gpuFailureCount: 7 },
@@ -371,8 +386,8 @@ test('已经在最低档反复崩溃只累计，不再重启', () => {
   h.run('crashed', 133);
   assert.equal(h.calls.relaunch, 0);
   assert.equal(h.calls.quit, 0);
-  assert.equal(h.calls.writes[0].gpuMode, 'software');
-  assert.equal(h.calls.writes[0].gpuFailureCount, 8);
+  assert.equal(h.calls.writes.length, 0);
+  assert.equal(h.logs.some((line) => line.includes('软件合成进程异常退出')), true);
 });
 
 test('缺参数的事件也能安全落地，日志里有兜底文案', () => {

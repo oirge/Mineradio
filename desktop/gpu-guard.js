@@ -8,8 +8,8 @@ const GPU_MODES = ['default', 'compatible', 'software'];
 // 连着两次才说明这台机器在当前档位上真的走不通。
 const DEFAULT_GPU_FAILURE_THRESHOLD = 2;
 const GPU_FAILURE_WINDOW_MS = 10 * 60 * 1000;
-const GPU_RECOVERY_FIRST_DELAY_MS = 24 * 60 * 60 * 1000;
-const GPU_RECOVERY_RETRY_DELAY_MS = 7 * 24 * 60 * 60 * 1000;
+const GPU_RECOVERY_FIRST_DELAY_MS = GPU_FAILURE_WINDOW_MS;
+const GPU_RECOVERY_RETRY_DELAY_MS = 60 * 60 * 1000;
 const GPU_RECOVERY_STABLE_MS = 2 * 60 * 1000;
 
 // 任何档位都必须保留的非 GPU 开关。`autoplay-policy` 决定的是能不能自动起播，
@@ -144,16 +144,17 @@ function shouldCountGpuFailure(reason) {
   return reason !== 'clean-exit' && reason !== 'killed';
 }
 
-/** 只有试运行稳定且实测硬件加速可用，才将 compatible 作为后续启动档位。 */
-function noteGpuRecoverySuccess(saved, options) {
+/** 结束已完成的试运行，只有确认硬件合成可用才保存 compatible。 */
+function finishGpuRecoveryProbe(saved, options) {
   const record = saved && typeof saved === 'object' ? saved : {};
   const opts = options || {};
   if (record.gpuRecoveryPending !== true || record.gpuMode !== 'software'
-    || opts.mode !== 'compatible' || opts.hardwareAccelerated !== true) return null;
+    || opts.mode !== 'compatible') return null;
   const now = Number(opts.at);
   const startedAt = Number(record.gpuRecoveryAt);
   if (!Number.isFinite(now) || !Number.isFinite(startedAt) || startedAt <= 0
     || now - startedAt < GPU_RECOVERY_STABLE_MS) return null;
+  if (opts.hardwareAccelerated !== true) return { ...record, gpuRecoveryPending: false };
   return {
     ...record,
     gpuMode: 'compatible',
@@ -257,6 +258,6 @@ module.exports = {
   shouldDisableHardwareAcceleration,
   noteGpuFailure,
   shouldCountGpuFailure,
-  noteGpuRecoverySuccess,
+  finishGpuRecoveryProbe,
   describeGpuMode,
 };
