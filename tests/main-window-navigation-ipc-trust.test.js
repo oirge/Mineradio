@@ -746,20 +746,19 @@ test('同步设置恢复只读取可信页面请求的持久化设置', () => {
   const end = source.indexOf('\n});', start) + 4;
   let readState;
   let reads = 0;
-  const values = { preferences: 'saved', playlist: 'large', disallowed: 'hidden' };
+  const values = { preferences: 'saved', playlist: 'large', 'mineradio-queue-snapshots-v1': 'legacy', malformed: {} };
   vm.runInNewContext(source.slice(start, end), {
     ipcMain: { on(_name, callback) { readState = callback; } },
     isTrustedMainFrameSender: (event) => event.trusted,
     readDesktopUiState() { reads += 1; return { values }; },
-    DESKTOP_UI_STATE_KEYS: new Set(['preferences', 'playlist']),
   });
   const untrusted = {};
   readState(untrusted, ['preferences']);
   assert.deepEqual(Object.keys(untrusted.returnValue), []);
   assert.equal(reads, 0);
   const trusted = { trusted: true };
-  readState(trusted, ['preferences', 'disallowed']);
-  assert.deepEqual({ ...trusted.returnValue }, { preferences: 'saved' });
+  readState(trusted, ['preferences', 'mineradio-queue-snapshots-v1', 'malformed', 'missing']);
+  assert.deepEqual({ ...trusted.returnValue }, { preferences: 'saved', 'mineradio-queue-snapshots-v1': 'legacy' });
   readState(trusted);
   assert.equal(trusted.returnValue, values);
 });

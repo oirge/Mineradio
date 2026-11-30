@@ -4898,7 +4898,8 @@ ipcMain.on('mineradio-ui-state-read-sync', (event, keys) => {
   }
   const missingValues = {};
   for (const key of keys) {
-    if (DESKTOP_UI_STATE_KEYS.has(key) && typeof values[key] === 'string') missingValues[key] = values[key];
+    // Older snapshots can contain restore keys outside the current write allowlist.
+    if (typeof key === 'string' && Object.hasOwn(values, key) && typeof values[key] === 'string') missingValues[key] = values[key];
   }
   event.returnValue = missingValues;
 });
