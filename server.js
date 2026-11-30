@@ -2120,6 +2120,8 @@ async function probeUpdateDownloadCandidate(job, candidate, index) {
 async function rankUpdateDownloadCandidates(job, candidates) {
   const list = Array.isArray(candidates) ? candidates.slice() : [];
   if (list.length < 2) return list;
+  // Load the common trust store before timing any individual route.
+  ensureSystemCertificateAuthorities();
   prepareUpdateRouteSelection(job, list.length);
   const probePromises = [];
   for (let i = 0; i < list.length; i++) {

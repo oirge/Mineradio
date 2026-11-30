@@ -69,7 +69,12 @@
   }
 
   function prepare(surface, record, width, height) {
-    if (width < 2 || height < 2 || !surface.isConnected) return;
+    if (!surface.isConnected || (surface.id === 'fx-panel' && !surface.matches('.show,.peek,.closing'))) return;
+    if (width == null) {
+      width = surface.offsetWidth;
+      height = surface.offsetHeight;
+    }
+    if (width < 2 || height < 2) return;
     width = Math.round(width); height = Math.round(height);
     var radius = Math.round(Math.min(parseFloat(getComputedStyle(surface).borderTopLeftRadius) || 28, width / 2, height / 2));
     var key = width + ':' + height + ':' + radius;
@@ -121,8 +126,14 @@
   function attach(surface) {
     if (surfaces.has(surface) || !surface.isConnected) return;
     if (surface.parentElement && surface.parentElement.closest(selector)) return;
-    surfaces.set(surface, { key: '', filter: null, image: null });
+    var record = { key: '', filter: null, image: null, visibilityObserver: null };
+    surfaces.set(surface, record);
     resize.observe(surface);
+    if (surface.id === 'fx-panel') {
+      // Opening the panel changes visibility and can leave its dimensions unchanged.
+      record.visibilityObserver = new MutationObserver(function () { prepare(surface, record); });
+      record.visibilityObserver.observe(surface, { attributes: true, attributeFilter: ['class'] });
+    }
   }
 
   function visit(node, callback) {
@@ -140,6 +151,7 @@
           var record = surfaces.get(surface);
           if (!record) return;
           resize.unobserve(surface);
+          if (record.visibilityObserver) record.visibilityObserver.disconnect();
           if (record.filter) record.filter.remove();
           surfaces.delete(surface);
           surface.style.removeProperty('--settings-refraction');
@@ -157,6 +169,7 @@
   else start();
   window.addEventListener('pagehide', function (event) {
     if (event.persisted) return;
+    surfaces.forEach(function (record) { if (record.visibilityObserver) record.visibilityObserver.disconnect(); });
     resize.disconnect(); mutations.disconnect(); maps.clear(); surfaces.clear();
     if (svg) svg.remove();
   }, { once: true });

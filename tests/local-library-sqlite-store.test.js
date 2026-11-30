@@ -99,6 +99,26 @@ async function testSchemaAndStatus() {
   });
 }
 
+test('已有文件快照时 SQLite 只返回保存过的音频索引', async () => {
+  await withStore(async (handle) => {
+    const root = 'D:\\Music';
+    const indexed = scanEntry('indexed.mp3');
+    const files = [indexed, scanEntry('unindexed.mp3'), scanEntry('cover.png', { ext: 'png', isAudio: false })];
+    await handle.syncRoot(scanPayload(root, files));
+    const result = handle.saveIndexRecords(root, [{ key: indexed.songKey, name: '测试标签', updatedAt: Date.now() }]);
+    assert.equal(result.saved, 1);
+
+    const full = handle.loadRoot(root);
+    const index = handle.loadRoot(root, { snapshot: false });
+    assert.equal(full.files.length, 3);
+    assert.equal(full.directories.length, 1);
+    assert.deepEqual(index.files, [full.files[0]]);
+    assert.deepEqual(index.directories, []);
+    assert.equal(index.fileCount, full.fileCount);
+    assert.equal(index.indexSavedAt, full.indexSavedAt);
+  });
+});
+
 /**
  * 索引回写必须走组合索引。这条断言钉死两万首歌 295s 的规划器退化不会回来。
  * @returns {Promise<void>}

@@ -373,9 +373,12 @@ const FILE_INDEX_UPDATE_SET_SQL = 'UPDATE files SET song_key=?, '
 const FILE_INDEX_UPDATE_BY_SONG_SQL = FILE_INDEX_UPDATE_SET_SQL + ' WHERE root_id=? AND song_key=?';
 const FILE_INDEX_UPDATE_BY_FINGERPRINT_SQL = FILE_INDEX_UPDATE_SET_SQL + ' WHERE root_id=? AND fingerprint=?';
 
-const FILE_SELECT_SQL = 'SELECT rel_path, path_key, fingerprint, song_key, name, ext, mime, is_audio, size, mtime, '
-  + FILE_INDEX_COLUMNS.map((column) => column.name).join(', ')
-  + ' FROM files WHERE root_id=? ORDER BY sort_index ASC, id ASC';
+const FILE_ROOT_ROWS_SQL = 'SELECT rel_path, path_key, fingerprint, song_key, name, ext, mime, is_audio, size, mtime, '
+  + FILE_INDEX_COLUMNS.map((column) => column.name).join(', ') + ' FROM files WHERE root_id=?';
+const FILE_ROOT_ORDER_SQL = ' ORDER BY sort_index ASC, id ASC';
+const FILE_SELECT_SQL = FILE_ROOT_ROWS_SQL + FILE_ROOT_ORDER_SQL;
+const FILE_SAVED_INDEX_SELECT_SQL = FILE_ROOT_ROWS_SQL
+  + " AND is_audio<>0 AND index_updated_at<>0 AND song_key<>''" + FILE_ROOT_ORDER_SQL;
 
 /**
  * 让出一次事件循环。大曲库同步分批提交，批间让出避免主进程长时间不响应 IPC。
@@ -646,16 +649,18 @@ function createLocalLibraryStore(options) {
   /**
    * 读取整根曲库。按 sort_index 有序返回原始行，调用方一次遍历即可同时组出快照与索引。
    * @param {string} folderPath 曲库根路径。
+   * @param {{snapshot?:boolean}=} options 已持有扫描结果时可以只读取保存的歌曲索引。
    * @returns {object} 曲库行与根信息。
    */
-  function loadRoot(folderPath) {
+  function loadRoot(folderPath, options) {
     if (!ensureOpen()) return { ok: false, error: openError || 'SQLITE_UNAVAILABLE' };
     const row = findRootRow(folderPath);
     if (!row) return { ok: false, error: 'LOCAL_LIBRARY_DB_ROOT_MISSING' };
     const rootId = toInt(row.id);
-    const select = prepare(FILE_SELECT_SQL);
-    const dirSelect = prepare('SELECT rel_path, mtime FROM dirs WHERE root_id=? ORDER BY sort_index ASC');
-    if (!select || !dirSelect) return { ok: false, error: openError || 'SQLITE_UNAVAILABLE' };
+    const wantSnapshot = !options || options.snapshot !== false;
+    const select = prepare(wantSnapshot ? FILE_SELECT_SQL : FILE_SAVED_INDEX_SELECT_SQL);
+    const dirSelect = wantSnapshot ? prepare('SELECT rel_path, mtime FROM dirs WHERE root_id=? ORDER BY sort_index ASC') : null;
+    if (!select || (wantSnapshot && !dirSelect)) return { ok: false, error: openError || 'SQLITE_UNAVAILABLE' };
     return {
       ok: true,
       rootId: rootId,
@@ -668,7 +673,7 @@ function createLocalLibraryStore(options) {
       fileCount: toInt(row.file_count),
       audioCount: toInt(row.audio_count),
       files: select.all(rootId) || [],
-      directories: dirSelect.all(rootId) || [],
+      directories: dirSelect ? dirSelect.all(rootId) || [] : [],
     };
   }
 

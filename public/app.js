@@ -1318,6 +1318,7 @@ function readUiLanguage() {
 }
 function translateUiCountText(value) {
   var text = String(value == null ? '' : value);
+  if (!/\d/.test(text) && !text.startsWith('当前：') && !text.startsWith('Current: ')) return text;
   var match = text.match(/^已同步\s*(\d+)\s*首歌曲$/);
   if (match) return uiLanguage === 'en' ? 'Synced ' + match[1] + ' tracks' : text;
   match = text.match(/^Synced\s+(\d+)\s+tracks$/);
@@ -9287,7 +9288,7 @@ async function hydrateLocalLibraryPersistentState(folderPath, opts) {
   localLibraryDbSnapshotHandoff = null;
   resetLocalLibraryDbIndexDigests(generation);
   if (await probeLocalLibraryDb()) {
-    var loaded = await callLocalLibraryDb('loadLocalLibraryDb', folderPath, { index: true, format: 'json' });
+    var loaded = await callLocalLibraryDb('loadLocalLibraryDb', folderPath, { index: true, snapshot: opts.snapshot !== false, format: 'json' });
     if (hydrationToken !== localLibraryPersistentHydrationSerial || generation !== localLibraryPersistentGeneration
         || folderPath !== localLibraryPersistentFolderPath) return null;
     if (typeof loaded === 'string') {

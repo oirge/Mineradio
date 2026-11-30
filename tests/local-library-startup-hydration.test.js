@@ -33,6 +33,7 @@ function harness(options = {}) {
   const counts = { loads: 0, digests: 0, legacyReads: 0, constructed: 0 };
   const signatureInputs = [];
   const backgroundRefreshes = [];
+  const loadOptions = [];
   const noop = () => {};
   const context = {
     console: { warn: noop }, Date, Object, Array, Promise,
@@ -41,8 +42,9 @@ function harness(options = {}) {
     localLibraryDbSnapshotHandoff: null,
     LOCAL_LIBRARY_CACHE_SCHEMA: 1, LOCAL_LIBRARY_SNAPSHOT_STORE_KEY: 'snapshot',
     probeLocalLibraryDb: async () => options.available !== false,
-    callLocalLibraryDb: async (_method, root) => {
+    callLocalLibraryDb: async (_method, root, optionsForLoad) => {
       counts.loads++;
+      loadOptions.push(optionsForLoad);
       return options.load ? options.load(root, counts.loads) : databaseResult(root, options.count || 1);
     },
     readLocalLibraryPersistentRecord: async (root, kind) => {
@@ -102,7 +104,7 @@ function harness(options = {}) {
     signatureInputs.push(files);
     return snapshotSignature(files);
   };
-  return { context, counts, signatureInputs, backgroundRefreshes };
+  return { context, counts, signatureInputs, backgroundRefreshes, loadOptions };
 }
 
 test('SQLite 启动恢复只为后台增量校验计算一次文件快照签名', async () => {
@@ -127,7 +129,7 @@ test('SQLite 启动恢复只为后台增量校验计算一次文件快照签名'
 });
 
 test('一万首同根恢复到建库只读取一次数据库和构造一次摘要，不留下文件快照', async () => {
-  const { context: c, counts } = harness({ load: (root) => JSON.stringify(databaseResult(root, 10000)) });
+  const { context: c, counts, loadOptions } = harness({ load: (root) => JSON.stringify(databaseResult(root, 10000)) });
   const loaded = await c.loadSingleLocalLibraryRoot('A', {});
   assert.equal(c.localLibraryDbSnapshotHandoff, null, '快照读取必须消费交接数组');
   const group = { root: 'A', ...loaded };
@@ -142,6 +144,7 @@ test('一万首同根恢复到建库只读取一次数据库和构造一次摘�
 
   await c.handleLocalFolderFiles(null, { rootGroups: [group], restored: true, fromSnapshot: true, persist: false, autoPlay: false });
   assert.equal(counts.loads, 2, '同一凭据不能用于第二次建库');
+  assert.deepEqual(loadOptions.map((opts) => opts.snapshot), [true, false]);
   assert.equal(c.localLibraryDbSnapshotHandoff, null, '已有文件表的建库入口不能再保留数据库快照');
 });
 

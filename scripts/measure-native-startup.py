@@ -24,7 +24,7 @@ import zlib
 from playwright.sync_api import Error as PlaywrightError, sync_playwright
 
 
-def make_library(folder, songs):
+def make_library(folder, songs, split_roots):
     folder.mkdir()
     audio = folder / 'import.wav'
     rate = 8000
@@ -41,8 +41,10 @@ def make_library(folder, songs):
     library = folder / 'library'
     library.mkdir()
     for first in range(0, songs, 100):
-        album = library / f'Album-{first // 100:03d}'
-        album.mkdir()
+        album_number = first // 100
+        root = library / f'Collection-{album_number % 2}' if split_roots else library
+        album = root / f'Album-{album_number:03d}'
+        album.mkdir(parents=True)
         pixel = bytes((first // 100 % 256, 90, 160))
         pixels = (b'\0' + pixel * 48) * 48
         png = (b'\x89PNG\r\n\x1a\n' + png_chunk(b'IHDR', struct.pack('>IIBBBBB', 48, 48, 8, 2, 0, 0, 0))
@@ -199,20 +201,35 @@ def observe_folia(page, epoch):
     return round(observed - epoch, 1)
 
 
-def seed_library(page, folder, songs):
-    result = page.evaluate("""async folder => {
-      if (!saveLocalLibraryFolderPaths([folder])) return false;
+def seed_library(page, folders, songs):
+    paths = [str(folder) for folder in folders]
+    result = page.evaluate("""async folders => {
+      if (!saveLocalLibraryFolderPaths(folders)) return false;
       setPersistentLocalStorageItem('mineradio-visual-guide-seen-v2', '1');
       setPersistentLocalStorageItem('mineradio-auto-playback-v1', 'off');
       return await reloadLocalLibraryFromAllRoots({ autoPlay: false });
-    }""", str(folder))
+    }""", paths)
     if not result:
         raise RuntimeError('Synthetic music library did not import')
     page.wait_for_function('count => localLibraryReady && localLibrarySongs.length === count', arg=songs)
-    page.wait_for_function("""async ([folder, count]) => {
-      const snapshot = await desktopWindow.loadLocalLibraryDb(folder, { index: false });
-      return snapshot?.ok && snapshot.audioCount === count && snapshot.indexSavedAt > 0;
-    }""", arg=[str(folder), songs], polling=250, timeout=60000)
+    if len(paths) > 1:
+        page.evaluate("""async folders => {
+          // All roots have complete SQLite indexes before the timed launches.
+          for (const folder of folders) {
+            const prefix = normalizeLocalLibraryPathKey(folder) + '/';
+            const records = localLibrarySongs.filter(song => localLibraryPathKeyFromSong(song).startsWith(prefix))
+              .map(localLibraryIndexRecord);
+            const result = await desktopWindow.saveLocalLibraryDbIndex(folder, records);
+            if (!records.length || !result?.ok || result.saved !== records.length) {
+              throw new Error('Unable to seed the complete multi-root SQLite indexes');
+            }
+          }
+        }""", paths)
+    page.wait_for_function("""async ([folders, count]) => {
+      const snapshots = await Promise.all(folders.map(folder => desktopWindow.loadLocalLibraryDb(folder, { index: false })));
+      return snapshots.every(snapshot => snapshot?.ok && snapshot.indexSavedAt > 0) &&
+        snapshots.reduce((total, snapshot) => total + snapshot.audioCount, 0) === count;
+    }""", arg=[paths, songs], polling=250, timeout=60000)
 
 
 def playback_probe(page, selector, event, action):
@@ -268,7 +285,8 @@ def main():
     release_versions = dict(zip(labels, versions))
     releases = {label: executable.resolve(strict=True) for label, executable in zip(labels, (baseline, candidate))}
     args.output.mkdir(parents=True, exist_ok=True)
-    folder, audio = make_library(args.releases / 'generated-media', args.songs)
+    split_roots = args.remembered_interfaces and args.songs > 100
+    folder, audio = make_library(args.releases / 'generated-media', args.songs, split_roots)
     unique = uuid4().hex[:12]
     profiles = {label: f'bench-{unique}-{label.replace(".", "")}' for label in labels}
     app_ports = {label: loopback_port() for label in labels}
@@ -276,7 +294,10 @@ def main():
         'rememberedDiy': ('mineradio-diy-player-mode-v1', '1'),
         'rememberedFolia': ('mineradio-player-interface-v1', 'folia'),
     } if args.remembered_interfaces else {}
-    scenarios = ('freshEmpty', 'savedLibrary', *remembered)
+    libraries = {'savedLibrary': [folder]}
+    if split_roots:
+        libraries['savedMultiRootLibrary'] = sorted(folder.iterdir())
+    scenarios = ('freshEmpty', *libraries, *remembered)
     report = {'songs': args.songs, 'repeats': args.repeats, 'clock': 'ms', 'platform': os.environ.get('ImageOS'),
               'imageVersion': os.environ.get('ImageVersion'), 'versions': release_versions,
               'passed': False, 'errors': [], 'samples': {
@@ -284,9 +305,10 @@ def main():
     try:
         with sync_playwright() as playwright:
             for label in labels:
-                with launch(playwright, releases[label], release_versions[label], profiles[label], app_ports[label],
-                            args.output / f'{label}-seed.log') as (page, _, _):
-                    seed_library(page, folder, args.songs)
+                for scenario, folders in libraries.items():
+                    with launch(playwright, releases[label], release_versions[label], f'{profiles[label]}-{scenario}',
+                                app_ports[label], args.output / f'{label}-{scenario}-seed.log') as (page, _, _):
+                        seed_library(page, folders, args.songs)
                 for scenario, (key, value) in remembered.items():
                     with launch(playwright, releases[label], release_versions[label], f'{profiles[label]}-{scenario}',
                                 app_ports[label], args.output / f'{label}-{scenario}-seed.log') as (page, _, _):
@@ -294,11 +316,8 @@ def main():
             for sample in range(args.repeats):
                 for label in labels if sample % 2 == 0 else reversed(labels):
                     for scenario in scenarios:
-                        profile = profiles[label]
-                        if scenario == 'freshEmpty':
-                            profile += f'-empty-{sample}'
-                        elif scenario in remembered:
-                            profile += f'-{scenario}'
+                        suffix = f'empty-{sample}' if scenario == 'freshEmpty' else scenario
+                        profile = f'{profiles[label]}-{suffix}'
                         with launch(playwright, releases[label], release_versions[label], profile, app_ports[label],
                                     args.output / f'{label}-{scenario}-{sample + 1}.log') as (page, metrics, epoch):
                             if scenario == 'freshEmpty':
@@ -307,7 +326,7 @@ def main():
                                 file_input = page.locator('#file-input')
                                 metrics['importToPlayingMs'] = playback_probe(
                                     page, '#file-input', 'change', lambda: file_input.set_input_files(audio))
-                            elif scenario == 'savedLibrary':
+                            elif scenario in libraries:
                                 observed = page.wait_for_function("""count => localLibraryRestoreStarted && localLibraryReady &&
                                     localLibrarySongs.length === count && playQueue.length === count && performance.timeOrigin + performance.now()
                                 """, arg=args.songs).json_value()
