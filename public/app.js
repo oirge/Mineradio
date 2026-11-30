@@ -9162,7 +9162,7 @@ function localLibraryDbActive() {
  * @param {string} method 桥接方法名。
  * @param {*} a 第一参数。
  * @param {*} b 第二参数。
- * @returns {Promise<object|null>} 主进程返回值；不可用或失败时为 null。
+ * @returns {Promise<object|string|null>} 主进程返回的对象或 JSON 文本。不可用时返回 null。
  */
 async function callLocalLibraryDb(method, a, b) {
   var api = localLibraryDbApi();
