@@ -2130,7 +2130,7 @@ var smoothWheelScrollBound = false;
 var coverProcessToken = 0, aiDepthPipeline = null, aiDepthReady = false, aiDepthBusy = false, aiDepthFailUntil = 0;
 var coverDepthCache = Object.create(null), coverDepthCacheKeys = [], coverDepthCacheKeysHead = 0;
 var aiDepthLastRunAt = 0, aiDepthMinGapMs = 18000;
-var APP_VERSION = '2.8.3';
+var APP_VERSION = '2.8.4';
 var updatePreviewState = {
   visible: true,
   open: false,
@@ -7632,16 +7632,16 @@ function getStageLyricLockBounds() {
   if (mesh && mesh.userData && mesh.userData.lyric) {
     var d = mesh.userData.lyric;
     var meshScale = Math.max(mesh.scale && isFinite(mesh.scale.x) ? mesh.scale.x : 1, mesh.scale && isFinite(mesh.scale.y) ? mesh.scale.y : 1);
-    maxW = Math.max(maxW, (d.textWorldW || d.worldW || 6.1) * meshScale);
-    maxH = Math.max(maxH, (d.textWorldH || d.worldH || 1.0) * meshScale);
+    maxW = Math.max(maxW, Math.max(d.textWorldW || d.worldW || 6.1, d.subtitleWorldW || 0) * meshScale);
+    maxH = Math.max(maxH, Math.max(d.textWorldH || d.worldH || 1.0, d.subtitleBlockH || 0) * meshScale);
   }
   for (var i = 0; i < stageLyrics.outgoing.length; i++) {
     mesh = stageLyrics.outgoing[i];
     if (!mesh || !mesh.userData || !mesh.userData.lyric) continue;
     var outgoingData = mesh.userData.lyric;
     var outgoingScale = Math.max(mesh.scale && isFinite(mesh.scale.x) ? mesh.scale.x : 1, mesh.scale && isFinite(mesh.scale.y) ? mesh.scale.y : 1);
-    maxW = Math.max(maxW, (outgoingData.textWorldW || outgoingData.worldW || 6.1) * outgoingScale);
-    maxH = Math.max(maxH, (outgoingData.textWorldH || outgoingData.worldH || 1.0) * outgoingScale);
+    maxW = Math.max(maxW, Math.max(outgoingData.textWorldW || outgoingData.worldW || 6.1, outgoingData.subtitleWorldW || 0) * outgoingScale);
+    maxH = Math.max(maxH, Math.max(outgoingData.textWorldH || outgoingData.worldH || 1.0, outgoingData.subtitleBlockH || 0) * outgoingScale);
   }
   stageLyricLockBoundsScratch.w = maxW || 5.4;
   stageLyricLockBoundsScratch.h = maxH || 0.78;
@@ -11347,10 +11347,8 @@ function buildLyricMesh(text, opts) {
   opts = opts || {};
   // 多行模式（rowMode）下当前行与上下文行走同一套锁字号单行纹理：字号一致、平面宽度随文本变长。
   var rowMode = opts.rowMode === true;
-  // 单行模式开启翻译时，当前行会带一条译文子行，允许把当前主 mesh 画成两行（原文 + 译文）。
-  var maxLines = opts.maxLines != null ? Math.max(1, Math.round(Number(opts.maxLines))) : (rowMode ? 1 : STAGE_LYRIC_MAX_LINES);
-  text = lyricDisplayLines(text, maxLines).join('\n');
-  var mask = rowMode ? makeLyricMask(text, { maxLines: 1, lockFont: LYRIC_ROW_LOCK_FONT }) : makeLyricMask(text, { maxLines: maxLines });
+  text = lyricDisplayLines(text, 1)[0];
+  var mask = makeLyricMask(text, { maxLines: 1, lockFont: rowMode ? LYRIC_ROW_LOCK_FONT : null });
   var pal = stageLyrics.palette;
   var worldW = rowMode ? lyricRowPlaneSize(mask).worldW : 6.10;
   var worldH = rowMode ? lyricRowPlaneSize(mask).worldH : (worldW * (mask.height / mask.width));
@@ -11486,30 +11484,51 @@ function updateLyricMeshProgress(mesh, progress) {
   mesh.userData.lastLyricProgress = progress;
 }
 
-// The upstream track treats each timestamp bucket as one visual row. Parser
-// compatibility keeps duplicate texts joined with "\n", so normalize all
-// whitespace here instead of letting the active carrier wrap while context
-// rows use only the first fragment.
+// Keep each timestamp on one visual row, including cached lyrics with embedded line breaks.
 function stageLyricRenderText(value) {
   return String(value == null ? '' : value).replace(/\s+/g, ' ').trim();
 }
 function stageLyricPrimaryText(line) {
   if (!line) return '';
   var raw = String(line.text == null ? '' : line.text);
-  // parseLyricText keeps same-timestamp bilingual text joined for desktop
-  // lyric compatibility and exposes the second fragment as `translation`.
-  // The stage track has a separate translation child, so never paint that
-  // fragment into the primary row as a horizontal "source translation" run.
-  // A parsed bilingual bucket keeps the original text joined for desktop
-  // lyrics, but the stage renderer always owns the translation as a child
-  // row.  Do not let the translation leak back into the primary mesh when
-  // translation display is turned off.
-  if (line.translation && /\r?\n/.test(raw)) raw = raw.split(/\r?\n/)[0];
+  // Legacy bilingual buckets embed the translation in text; a late LLM
+  // translation must never change which source glyphs belong to the primary.
+  var newline = raw.indexOf('\n');
+  if (newline >= 0 && line.translation && line.translationSource !== 'llm'
+      && stageLyricRenderText(raw.slice(newline + 1)) === stageLyricRenderText(line.translation)) raw = raw.slice(0, newline);
   return stageLyricRenderText(raw);
 }
 function stageLyricCurrentDisplayText(line) {
   return stageLyricPrimaryText(line);
 }
+
+// Keep late translations out of the original mesh's timing, mask and animation state.
+function updateSingleStageLyricTranslation() {
+  var mesh = stageLyrics.current;
+  var data = mesh && mesh.userData.lyric;
+  if (!data || data.rowMode) return;
+  var line = lyricsLines[stageLyrics.currentIdx];
+  var text = lyricTranslationModeActive() && line ? stageLyricRenderText(line.translation) : '';
+  if (text === stageLyrics.currentText || (text && stageLyricPrimaryText(line) !== stageLyrics.currentText)) text = '';
+  if (text === (data.subtitleText || '')) return;
+  disposeLyricMesh(data.subtitle);
+  data.subtitle = null;
+  data.subtitleText = text;
+  data.subtitleWorldW = 0;
+  data.subtitleBlockH = 0;
+  if (!text) return;
+
+  var subtitle = buildLyricRowMesh(text, { kind: 'translation', singleStage: true });
+  var row = subtitle.userData.row;
+  var subtitleHeight = row.worldH * row.mask.textHeight / row.mask.height;
+  var gap = 1.02 * lyricLineHeightFactor() * Math.max(data.textWorldH, subtitleHeight);
+  subtitle.position.y = -gap;
+  data.subtitle = subtitle;
+  data.subtitleWorldW = row.worldW * row.mask.textWidth / row.mask.width;
+  data.subtitleBlockH = gap + (data.textWorldH + subtitleHeight) / 2;
+  mesh.add(subtitle);
+}
+
 function showStageLine(text, redrawOnly) {
   createLyricsParticles();
   if (!stageLyrics.group) return;
@@ -11530,17 +11549,7 @@ function showStageLine(text, redrawOnly) {
     }
   }
   stageLyrics.currentText = text;
-  // 单行模式开启翻译时，把当前行译文并到主 mesh 里画成第二行；译文异步到达后由
-  // refreshCurrentLyricStyle 重绘时补上（currentText 只存原文，重绘时按当前行重新取译文）。
-  var composite = text;
-  var twoLine = false;
-  if (!multilineStage && lyricTranslationModeActive()) {
-    var curIdx = stageLyrics.currentIdx;
-    var curLineForTr = (curIdx != null && curIdx >= 0 && curIdx < lyricsLines.length) ? lyricsLines[curIdx] : null;
-    var trText = curLineForTr && curLineForTr.translation ? stageLyricRenderText(curLineForTr.translation) : '';
-    if (trText && trText !== stageLyricRenderText(text)) { composite = text + '\n' + trText; twoLine = true; }
-  }
-  var mesh = buildLyricMesh(composite, { rowMode: multilineStage, maxLines: twoLine ? 2 : undefined });
+  var mesh = buildLyricMesh(text, { rowMode: multilineStage });
   if (multilineStage) {
     // Multi-line mode is drawn by the shared rows track. Keep this mesh as a
     // state/progress carrier for the existing playback code, but never paint
@@ -11550,6 +11559,7 @@ function showStageLine(text, redrawOnly) {
   }
   stageLyrics.group.add(mesh);
   stageLyrics.current = mesh;
+  updateSingleStageLyricTranslation();
 }
 
 function refreshCurrentLyricStyle() {
@@ -12025,8 +12035,6 @@ function runLyricLlmTranslation(pending, token) {
     flushSongLyricTranslations();
     state.running = false;
     state.controller = null;
-    stageLyrics.rowsSignature = '';
-    refreshCurrentLyricStyle();
     if (failed) {
       setLyricTranslateChip('已翻译 ' + state.done + '/' + pending.length + '，' + failed + ' 行失败；可点“重试未译歌词”' + (lastError ? '（' + lastError + '）' : ''), { hideAfter: 10000 });
     } else {
@@ -12268,6 +12276,7 @@ function lyricRowPlaneSize(mask) {
 function buildLyricRowMesh(text, opts) {
   opts = opts || {};
   var isTranslation = opts.kind === 'translation';
+  var singleStage = opts.singleStage === true;
   // The upstream translation entry is rasterized at lyricTranslationScale
   // (its mesh then receives the role/setting normalization). Rasterizing at
   // the primary font size and only changing the mesh scale leaves translations
@@ -12275,15 +12284,16 @@ function buildLyricRowMesh(text, opts) {
   var mask = makeLyricMask(text, {
     weight: opts.weight != null ? opts.weight : null,
     maxLines: 1,
-    lockFont: LYRIC_ROW_LOCK_FONT,
-    textScale: isTranslation ? lyricTranslationScaleValue() : 1
+    lockFont: singleStage ? null : LYRIC_ROW_LOCK_FONT,
+    textScale: isTranslation && !singleStage ? lyricTranslationScaleValue() : 1
   });
   var plane = lyricRowPlaneSize(mask);
   var worldW = plane.worldW;
   var worldH = plane.worldH;
   var pal = stageLyrics.palette;
   var group = new THREE.Group();
-  var renderBase = isTranslation ? 31 : 29;
+  var renderBase = singleStage ? 42 : (isTranslation ? 31 : 29);
+  if (singleStage) group.renderOrder = renderBase;
   var readabilityTex = makeLyricReadabilityTexture(mask);
   var readabilityMat = new THREE.MeshBasicMaterial({ map: readabilityTex, transparent: true, opacity: 0, depthWrite: false, depthTest: false, side: THREE.DoubleSide });
   var readability = new THREE.Mesh(new THREE.PlaneGeometry(worldW, worldH, 1, 1), readabilityMat);
@@ -12294,7 +12304,7 @@ function buildLyricRowMesh(text, opts) {
   if (isTranslation) {
     textMat = new THREE.MeshBasicMaterial({
       map: mask.texture, transparent: true, opacity: 0, depthWrite: false, depthTest: false, side: THREE.DoubleSide,
-      color: lyricThreeColor(pal.highlight || pal.primary, '#fff0b8', 0.30)
+      color: singleStage ? lyricThreeColor(pal.primary, '#d6f8ff', 0.38) : lyricThreeColor(pal.highlight || pal.primary, '#fff0b8', 0.30)
     });
     textMesh = new THREE.Mesh(new THREE.PlaneGeometry(worldW, worldH, 1, 1), textMat);
     textMesh.renderOrder = renderBase + 1;
@@ -12324,6 +12334,7 @@ function bumpStageLyricRows() {
   stageLyrics.rowsSignature = '';
   lyricRowTranslationRevision += 1;
   if (typeof lyricRowVirtualPrefixCache !== 'undefined') lyricRowVirtualPrefixCache.key = '';
+  updateSingleStageLyricTranslation();
 }
 function updateStageLyricRows(activeIdx) {
   if (!stageLyrics.group) return;
@@ -12585,6 +12596,7 @@ function tickStageLyricMesh(mesh, isCurrent) {
   var a = Math.min(1, mesh.userData.age / (isCurrent ? 0.52 : 0.38));
   a = a * a * (3 - 2 * a);
   var data = mesh.userData.lyric || EMPTY_LYRIC_MESH_DATA;
+  var subtitle = data.subtitle && data.subtitle.userData.row;
   var followMix = isCurrent ? 1.0 : 0.64;
   var glowX = stageLyrics.glowFollowX * followMix;
   var glowY = stageLyrics.glowFollowY * followMix;
@@ -12613,6 +12625,10 @@ function tickStageLyricMesh(mesh, isCurrent) {
       var readabilityTarget = opacity * shelfDetailLyricProfile.readability;
       var readabilityEase = shelfDetailOpen && data.readabilityMat.opacity > readabilityTarget ? 0.28 : 0.16;
       data.readabilityMat.opacity += (readabilityTarget - data.readabilityMat.opacity) * readabilityEase;
+    }
+    if (subtitle) {
+      subtitle.textMat.opacity = opacity;
+      subtitle.readabilityMat.opacity = opacity * shelfDetailLyricProfile.readability;
     }
     if (data.textMat && data.textMat.uniforms.uSolar) {
       var solarTarget = stageLyrics.highBloom * shelfDetailLyricDim;
@@ -12704,6 +12720,10 @@ function tickStageLyricMesh(mesh, isCurrent) {
   opacity = (1 - a) * 0.72 * shelfDetailLyricProfile.outgoing;
   if (data.textMat) data.textMat.uniforms.uOpacity.value = opacity;
   if (data.readabilityMat) data.readabilityMat.opacity = opacity * (shelfDetailOpen ? shelfDetailLyricProfile.readability : 0.58);
+  if (subtitle) {
+    subtitle.textMat.opacity = opacity;
+    subtitle.readabilityMat.opacity = opacity * (shelfDetailOpen ? shelfDetailLyricProfile.readability : 0.58);
+  }
   if (data.textMat && data.textMat.uniforms.uSolar) data.textMat.uniforms.uSolar.value *= shelfDetailOpen ? 0.72 : 0.86;
   if (data.glowMat) data.glowMat.opacity = lyricGlowStrength > 0 ? (shelfDetailOpen ? Math.min(shelfDetailLyricProfile.glowCap * 0.40, opacity * 0.05 * lyricGlowStrength) : opacity * 0.08 * lyricGlowStrength) : 0;
   if (data.sparkMat) {
@@ -24217,8 +24237,8 @@ function setLyricTranslationMode(mode) {
   cancelLyricLlmTranslation();
   fx.lyricTranslationMode = normalizeLyricTranslationMode(mode);
   updateLyricTranslationModeControls();
+  bumpStageLyricRows();
   scheduleLyricLlmTranslation();
-  refreshCurrentLyricStyle();
   saveLyricLayout();
   if (fx.lyricTranslationMode !== 'on') setLyricTranslateChip(null);
   showToast(fx.lyricTranslationMode === 'on' ? '歌词翻译已开启' : '歌词翻译已关闭');
@@ -31008,12 +31028,8 @@ function rememberLyricBucketText(bucket, text, words) {
       if (!bucket.seen[norm]) {
         bucket.seen[norm] = true;
         if (bucket.texts.length < 2) {
-          var textIndex = bucket.texts.length;
+          if (bucket.texts.length === 0 && words && words.length) bucket.words = words;
           bucket.texts.push(row);
-          if (words && words.length) {
-            if (!bucket.wordLines) bucket.wordLines = [];
-            bucket.wordLines.push({ textIndex: textIndex, words: words });
-          }
         }
       }
     }
@@ -31021,7 +31037,7 @@ function rememberLyricBucketText(bucket, text, words) {
   }
 }
 /**
- * 解析 LRC 歌词文本。同一时间戳的双语歌词会合并到同一行，解析过程避免 entries/map/filter 中间数组。
+ * 解析 LRC 歌词文本。同一时间戳的译文独立存放，不参与原文的逐字时间轴。
  * @param {string} text LRC 原文。
  * @returns {Array<object>} 标准化歌词行。
  */
@@ -31046,7 +31062,7 @@ function parseLyricText(text) {
       var key = String(Math.round((Number(t) || 0) * 1000));
       var bucket = buckets[key];
       if (!bucket) {
-        bucket = buckets[key] = { t: t, texts: [], seen: Object.create(null), wordLines: null };
+        bucket = buckets[key] = { t: t, texts: [], seen: Object.create(null), words: null };
         ordered.push(bucket);
       }
       var enhancedWords = enhanced && enhanced.words;
@@ -31071,12 +31087,11 @@ function parseLyricText(text) {
   var lines = [];
   for (var bucketIdx = 0; bucketIdx < ordered.length; bucketIdx++) {
     var bucket = ordered[bucketIdx];
-    var text = bucket.texts.join('\n');
-    var bucketTranslation = bucket.texts.length > 1 ? String(bucket.texts[1] || '').trim() : '';
+    var text = bucket.texts[0] || '';
+    var bucketTranslation = bucket.texts[1];
     var words = [];
-    // 双语同时间行保持原有整行高亮；单行 Enhanced LRC 才启用逐字时间轴。
-    if (bucket.texts.length === 1 && bucket.wordLines && bucket.wordLines.length) {
-      var sourceWords = bucket.wordLines[0].words || [];
+    if (bucket.words) {
+      var sourceWords = bucket.words;
       for (var wordIdx = 0; wordIdx < sourceWords.length; wordIdx++) {
         var sourceWord = sourceWords[wordIdx];
         words.push({
@@ -31091,11 +31106,11 @@ function parseLyricText(text) {
     var line = {
       t: bucket.t,
       text: text,
-      source: words.length ? 'lrc-word' : (bucket.texts.length > 1 ? 'lrc-bilingual' : 'lrc'),
-      charCount: Math.max(1, text.replace(/\n/g, '').length)
+      source: words.length ? 'lrc-word' : (bucketTranslation ? 'lrc-bilingual' : 'lrc'),
+      charCount: Math.max(1, text.length)
     };
     if (words.length) line.words = words;
-    if (bucketTranslation && bucketTranslation !== String(bucket.texts[0] || '').trim()) line.translation = bucketTranslation;
+    if (bucketTranslation) line.translation = bucketTranslation;
     if (line.text && !isNoLyricText(line.text)) lines.push(line);
   }
   return finalizeLyricLineDurations(lines);

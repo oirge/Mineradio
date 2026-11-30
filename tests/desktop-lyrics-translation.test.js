@@ -1,9 +1,10 @@
 'use strict';
-// 桌面歌词翻译显示 + 单行舞台翻译 + 桌面歌词控制界面「翻译」开关的接线校验。
+// 桌面歌词翻译显示、高亮隔离与「翻译」开关的接线校验。
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const vm = require('node:vm');
 
 const ROOT = path.join(__dirname, '..');
 const appJs = fs.readFileSync(path.join(ROOT, 'public', 'app.js'), 'utf8');
@@ -13,15 +14,12 @@ const mainJs = fs.readFileSync(path.join(ROOT, 'desktop', 'main.js'), 'utf8');
 const preloadJs = fs.readFileSync(path.join(ROOT, 'desktop', 'preload.js'), 'utf8');
 const overlayPreloadJs = fs.readFileSync(path.join(ROOT, 'desktop', 'overlay-preload.js'), 'utf8');
 
-test('单行舞台开启翻译时把译文并进当前行画成两行', () => {
-  // buildLyricMesh 支持传入 maxLines，非行轨道模式也能画两行
-  assert.match(appJs, /var maxLines = opts\.maxLines != null \? Math\.max\(1, Math\.round\(Number\(opts\.maxLines\)\)\) : \(rowMode \? 1 : STAGE_LYRIC_MAX_LINES\);/);
-  assert.match(appJs, /makeLyricMask\(text, \{ maxLines: maxLines \}\)/);
-  // showStageLine 在单行 + 翻译开启时拼出原文 + 译文，并按 maxLines:2 建 mesh
-  assert.match(appJs, /if \(!multilineStage && lyricTranslationModeActive\(\)\) \{/);
-  assert.match(appJs, /composite = text \+ '\\n' \+ trText; twoLine = true;/);
-  assert.match(appJs, /buildLyricMesh\(composite, \{ rowMode: multilineStage, maxLines: twoLine \? 2 : undefined \}\)/);
-});
+function readOverlayFunction(name) {
+  const start = desktopLyricsHtml.indexOf(`    function ${name}(`);
+  const end = desktopLyricsHtml.indexOf('\n    }', start);
+  assert.ok(start >= 0 && end > start, `missing ${name}`);
+  return desktopLyricsHtml.slice(start, end + '\n    }'.length);
+}
 
 test('拉取译文的门控放宽到「舞台或桌面任一开启翻译」', () => {
   assert.match(appJs, /function lyricTranslationWanted\(\) \{[\s\S]*?desktopLyricsTranslation === true/);
@@ -52,7 +50,6 @@ test('桌面歌词 payload 带 showTranslation / translation，且进 dedup 签�
 });
 
 test('desktopLyricTranslationEmbedded：整行内含才判重复（跑真实切片）', () => {
-  const vm = require('node:vm');
   const start = appJs.indexOf('function desktopLyricTranslationEmbedded(');
   assert.ok(start >= 0, 'helper not found');
   const end = appJs.indexOf('\n}', start) + 2;
@@ -73,14 +70,91 @@ test('desktopLyricTranslationEmbedded：整行内含才判重复（跑真实切�
 });
 
 test('desktop-lyrics.html 渲染译文并有「翻译」工具栏开关', () => {
-  // state 有 showTranslation / translation
   assert.match(desktopLyricsHtml, /showTranslation:false,translation:''/);
-  // applyState 把译文并到显示文本
-  assert.match(desktopLyricsHtml, /if \(trText && trText !== text\) text = text \+ '\\n' \+ trText;/);
-  // 工具栏按钮与切换
+  assert.match(desktopLyricsHtml, /id="lyricOriginal" class="lyric-original">Mineradio<\/div><\/div>\s*<div id="lyricTranslation" class="lyric-translation" hidden/);
+  assert.match(readOverlayFunction('applyState'), /syncLyricText\(\);/);
   assert.match(desktopLyricsHtml, /id="translateToggleBtn"/);
   assert.match(desktopLyricsHtml, /function requestLyricsTranslation\(on\) \{/);
   assert.match(desktopLyricsHtml, /requestLyricsTranslation\(state\.showTranslation !== true\);/);
+});
+
+test('late translation and subtitle toggles preserve the original line sweep and animation', () => {
+  let lineAnimations = 0;
+  const context = {
+    state: { text: 'Original line', translation: '', showTranslation: true, rows: 'double',
+      playing: true, progress: .25, progressSpan: 4.8, progressReceivedAt: 1000 },
+    lastText: '', lastTranslationText: '', normalizedTranslationSource: '',
+    normalizedTranslationText: '', normalizedDesktopTextSource: null,
+    normalizedDesktopTextRows: '', normalizedDesktopTextValue: 'Mineradio',
+    displayedProgress: 0, progressText: '', scrollState: {},
+    lyricOriginal: { textContent: '' }, lyricTranslation: { textContent: '', hidden: true },
+    line: { setAttribute() {} },
+    lastLineRect: null, lastLineRectKey: '', layoutKey: '',
+    glyphWidthCache: {}, glyphWidthCacheKeys: [],
+    performance: { now: () => 1000 },
+    replayLineAnimation: () => { lineAnimations += 1; },
+  };
+  vm.createContext(context);
+  vm.runInContext([
+    'clamp', 'normalizeRows', 'normalizeDesktopStateText',
+    'lyricScrollInitialHoldMs', 'syncLyricText', 'currentDisplayProgress',
+  ].map(readOverlayFunction).join('\n'), context);
+  const sync = () => vm.runInContext('syncLyricText()', context);
+
+  sync();
+  assert.equal(context.lyricOriginal.textContent, 'Original line');
+  assert.equal(context.lyricTranslation.hidden, true);
+  assert.equal(lineAnimations, 1);
+
+  context.displayedProgress = .55;
+  context.state.progress = .4;
+  context.scrollState.offset = -20;
+  context.state.translation = '  Delayed \n translation  ';
+  sync();
+  assert.equal(context.lyricOriginal.textContent, 'Original line');
+  assert.equal(context.lyricTranslation.textContent, 'Delayed translation');
+  assert.equal(context.lyricTranslation.hidden, false);
+  assert.equal(context.displayedProgress, .55);
+  assert.equal(context.scrollState.offset, -20);
+  assert.equal(lineAnimations, 1);
+
+  context.state.progress = .75;
+  const advancing = vm.runInContext('currentDisplayProgress()', context);
+  assert.ok(advancing > .55 && advancing < .75);
+  context.state.showTranslation = false;
+  sync();
+  assert.equal(context.lyricTranslation.hidden, true);
+  context.state.showTranslation = true;
+  sync();
+  assert.equal(context.lyricTranslation.hidden, false);
+  assert.equal(context.displayedProgress, advancing);
+  assert.equal(lineAnimations, 1);
+
+  Object.assign(context.state, { text: 'Next line', translation: '', progress: .02 });
+  sync();
+  assert.equal(context.lyricOriginal.textContent, 'Next line');
+  assert.equal(context.lyricTranslation.hidden, true);
+  assert.equal(context.displayedProgress, .02);
+  assert.equal(context.scrollState.offset, 0);
+  assert.equal(lineAnimations, 2);
+});
+
+test('desktop lyric scroll measures the original independently of translation length', () => {
+  const context = {
+    state: { fontWeight: 900, fontFamily: 'Arial', letterSpacing: 0 },
+    lastText: 'Sung line',
+    lastTranslationText: 'A particularly long translation '.repeat(20),
+    ctx: {
+      save() {},
+      restore() {},
+      measureText: (text) => ({ width: text.length * 10 }),
+    },
+  };
+  vm.runInNewContext(`${readOverlayFunction('measureLineWidth')}\n${readOverlayFunction('currentLyricLineCount')}
+    width = measureLineWidth(58);
+    rowCount = currentLyricLineCount();`, context);
+  assert.equal(context.width, 90);
+  assert.equal(context.rowCount, 1);
 });
 
 test('桌面「翻译」开关的 IPC 全链路接线齐全', () => {

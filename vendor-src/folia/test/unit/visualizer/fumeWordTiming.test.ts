@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import type { Line } from '@/types';
+import { DEFAULT_FUME_TUNING, type Line } from '@/types';
+import { buildLayoutCacheKey } from '@/components/visualizer/fume/fumeArticleLayout';
+import { DEFAULT_THEME } from '@/services/baseThemes';
 // Keep Fume timing tests scoped to the visualizer internals so we can lock the non-parser contract.
 import {
     buildWordRangesFromWords,
@@ -22,6 +24,24 @@ const makeLine = (
 });
 
 describe('VisualizerFume word timing helpers', () => {
+    it('reuses article layout for late subtitles but invalidates it for source word or syllable timing changes', () => {
+        const original = makeLine('Hold on', [
+            { text: 'Hold', startTime: 0, endTime: 1, syllables: [{ text: 'Hold', startTime: 0, endTime: 0.9 }] },
+            { text: 'on', startTime: 1, endTime: 2 },
+        ]);
+        const layoutKey = (line: Line) => buildLayoutCacheKey(
+            [line], { width: 900, height: 600 }, DEFAULT_THEME, 1, DEFAULT_FUME_TUNING,
+        );
+        const translated = { ...structuredClone(original), translation: 'Translated line', romanization: 'Romanized line' };
+        expect(layoutKey(translated)).toBe(layoutKey(original));
+
+        translated.words[0].syllables![0].endTime = 0.8;
+        expect(layoutKey(translated)).not.toBe(layoutKey(original));
+        translated.words[0].syllables![0].endTime = 0.9;
+        translated.words[0].endTime = 0.95;
+        expect(layoutKey(translated)).not.toBe(layoutKey(original));
+    });
+
     it('builds grapheme ranges directly from word text order for latin text', () => {
         const line = makeLine('Oh, not again', [
             { text: 'Oh', startTime: 0, endTime: 0.3 },

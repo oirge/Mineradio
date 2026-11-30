@@ -32,13 +32,15 @@ function clamp(value, min, max, fallback) {
   return Math.max(min, Math.min(max, Number.isFinite(number) ? number : fallback));
 }
 
-function interactionBounds(textRect, viewportRect, renderedFontSize = 58, scrollerRect = textRect) {
+function interactionBounds(textRect, viewportRect, renderedFontSize = 58, lineRect = textRect, subtitleRect = null) {
   const context = {
     renderedFontSize,
     clamp,
+    lastTranslationText: subtitleRect ? 'Translation' : '',
     lyricViewport: { getBoundingClientRect: () => viewportRect },
-    lyricScroller: { getBoundingClientRect: () => scrollerRect },
-    line: { getBoundingClientRect: () => textRect },
+    lyricOriginal: { getBoundingClientRect: () => textRect },
+    lyricTranslation: { getBoundingClientRect: () => subtitleRect },
+    line: { getBoundingClientRect: () => lineRect },
   };
   vm.runInNewContext(`${readFunction('lyricInteractionBounds')}\nresult = lyricInteractionBounds();`, context);
   return context.result;
@@ -63,7 +65,7 @@ test('desktop lyric interaction bounds clip scrolling text to the visible viewpo
   assert.deepEqual({ ...bounds }, { left: 90, top: 129, right: 830, bottom: 219 });
 });
 
-test('desktop lyric interaction bounds follow the animated line instead of its static scroller', () => {
+test('desktop lyric interaction bounds follow the animated original instead of its row container', () => {
   const bounds = interactionBounds(
     { left: 410, top: 168, right: 570, bottom: 218, width: 160, height: 50 },
     { left: 80, top: 70, right: 840, bottom: 270, width: 760, height: 200 },
@@ -72,6 +74,17 @@ test('desktop lyric interaction bounds follow the animated line instead of its s
   );
   assert.ok(bounds.left >= 390 && bounds.right <= 590);
   assert.ok(bounds.top >= 150 && bounds.bottom <= 230);
+});
+
+test('desktop lyric interaction bounds cover the stationary translation alongside the scrolled original', () => {
+  const bounds = interactionBounds(
+    { left: -30, top: 150, right: 300, bottom: 175, width: 330 },
+    { left: 40, top: 70, right: 840, bottom: 270, width: 800 },
+    58,
+    undefined,
+    { left: 300, top: 176, right: 620, bottom: 200, width: 320 },
+  );
+  assert.deepEqual({ ...bounds }, { left: 40, top: 142, right: 633, bottom: 208 });
 });
 
 test('desktop lyric interaction padding shrinks with the rendered font size', () => {

@@ -142,13 +142,15 @@ export const buildLayoutCacheKey = (
     lyricsFontScale: number,
     fumeTuning: FumeTuning,
 ) => {
-    // Layout cache key intentionally ignores short-lived playback state.
-    // Only geometry-affecting inputs should invalidate the whole article layout.
+    // A cached article also owns the original words' reveal timing. Subtitles have their own layer.
     let linesHash = 2166136261;
+    const mixKey = (key: unknown[]) => { linesHash = Math.imul(linesHash ^ hashString(JSON.stringify(key)), 16777619); };
     for (const line of lines) {
-        const lineKey = `${line.startTime}:${line.endTime}:${line.fullText}:${line.words.length}:${line.isChorus ? 1 : 0}`;
-        linesHash ^= hashString(lineKey);
-        linesHash = Math.imul(linesHash, 16777619);
+        mixKey([line.startTime, line.endTime, line.fullText, line.words.length, Boolean(line.isChorus), getLineRenderEndTime(line)]);
+        for (const word of line.words) {
+            mixKey([word.text, word.startTime, word.endTime, word.syllables?.length ?? 0]);
+            for (const syllable of word.syllables ?? []) mixKey([syllable.text, syllable.startTime, syllable.endTime]);
+        }
     }
 
     return [

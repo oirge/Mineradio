@@ -78,3 +78,46 @@ test('每一行各自最多两行，超出被截断而不撑高', async ({ mount
         expect(metrics.scrollHeight).toBeGreaterThan(metrics.clientHeight);
     }
 });
+
+test('late subtitles do not move or restart the original word sweep', async ({ mount, page }) => {
+    // At 52vh the rail starts at its 340px measurement fallback; no mount-time resize spring to sample.
+    await page.setViewportSize({ width: 1100, height: 654 });
+    const rail = await mount('monetSubtitleDualRow', { initialVariant: 'neither' });
+    const rows = rail.locator('[data-subtitle-track]');
+    const sweep = rail.locator('span[aria-hidden="true"][style*="mask-image"]').filter({ hasText: /^おはよう$/ });
+    const glow = rail.locator('span[aria-hidden="true"][style*="will-change"]').filter({ hasText: /^おはよう$/ });
+    const followingLine = rail.getByText('after', { exact: true });
+    const top = (locator: Locator) => locator.evaluate(el => el.getBoundingClientRect().top);
+    const mask = () => sweep.evaluate(el => getComputedStyle(el).maskImage);
+    const glowOpacity = () => glow.evaluate(el => Number(getComputedStyle(el).opacity));
+
+    await expect(rows).toHaveCount(0);
+    await expect(sweep).toHaveCSS('mask-image', /linear-gradient/);
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
+    const beforeSweep = await sweep.elementHandle();
+    const beforeMask = await mask();
+    const beforeGlow = await glowOpacity();
+    expect(beforeGlow).toBeGreaterThan(0);
+    const beforeTop = await top(sweep);
+    const beforeFollowing = await top(followingLine);
+
+    await rail.locator('[data-probe-line="both"]').click();
+    await expect(rows).toHaveCount(2);
+    await expect(rows.last()).toHaveCSS('opacity', '1');
+    await expect(rows.last()).toHaveCSS('text-shadow', 'none');
+    await expect.poll(() => top(followingLine)).toBeGreaterThan(beforeFollowing + 10);
+    expect(Math.abs(await top(sweep) - beforeTop)).toBeLessThan(1);
+    expect(await sweep.evaluate((node, previous) => node === previous, beforeSweep)).toBe(true);
+    expect(await mask()).toBe(beforeMask);
+    expect(await glowOpacity()).toBeCloseTo(beforeGlow);
+
+    await rail.locator('[data-probe-advance]').click();
+    await expect.poll(mask).not.toBe(beforeMask);
+    await expect.poll(glowOpacity).toBeGreaterThan(beforeGlow);
+    const advancedMask = await mask();
+
+    await rail.locator('[data-probe-mode="none"]').click();
+    await expect(rows).toHaveCount(0);
+    expect(await mask()).toBe(advancedMask);
+    expect(await sweep.evaluate((node, previous) => node === previous, beforeSweep)).toBe(true);
+});

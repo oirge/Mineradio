@@ -71,7 +71,7 @@ const VisualizerFume: React.FC<VisualizerProps> = (props) => {
     const currentLineIndexRef = useRef(currentLineIndex);
     const cameraStateRef = useRef<FumeCameraState>(createFumeCameraState());
     const layoutBuildVersionRef = useRef(0);
-    const hasResolvedArticleRef = useRef(false);
+    const resolvedLayoutKeyRef = useRef<string | null>(null);
     const [viewport, setViewport] = useState<ViewportSize>({ width: 0, height: 0 });
     const [article, setArticle] = useState<FumeArticleLayout | null>(null);
     const [isLayoutPending, setIsLayoutPending] = useState(false);
@@ -155,17 +155,23 @@ const VisualizerFume: React.FC<VisualizerProps> = (props) => {
         layoutBuildVersionRef.current = requestVersion;
 
         if (viewport.width <= 0 || viewport.height <= 0 || lines.length === 0) {
-            hasResolvedArticleRef.current = false;
+            resolvedLayoutKeyRef.current = null;
             setArticle(null);
             setIsLayoutPending(false);
             return;
         }
 
+        const layoutCacheKey = buildLayoutCacheKey(lines, viewport, layoutTheme, lyricsFontScale, layoutFumeTuning);
+        // A new lyric snapshot may only have a subtitle update. Keep the current scene unobscured.
+        if (resolvedLayoutKeyRef.current === layoutCacheKey) {
+            setIsLayoutPending(false);
+            return;
+        }
         setIsLayoutPending(true);
 
         let rafId = 0;
         let timeoutId = 0;
-        const delay = hasResolvedArticleRef.current ? LAYOUT_REBUILD_DEBOUNCE_MS : 0;
+        const delay = resolvedLayoutKeyRef.current !== null ? LAYOUT_REBUILD_DEBOUNCE_MS : 0;
 
         rafId = window.requestAnimationFrame(() => {
             timeoutId = window.setTimeout(() => {
@@ -173,7 +179,6 @@ const VisualizerFume: React.FC<VisualizerProps> = (props) => {
                     return;
                 }
 
-                const layoutCacheKey = buildLayoutCacheKey(lines, viewport, layoutTheme, lyricsFontScale, layoutFumeTuning);
                 const nextArticle = lastFumeLayoutCache?.key === layoutCacheKey
                     ? lastFumeLayoutCache.article
                     : buildArticleLayout(lines, viewport, layoutTheme, lyricsFontScale, layoutFumeTuning);
@@ -185,7 +190,7 @@ const VisualizerFume: React.FC<VisualizerProps> = (props) => {
                     key: layoutCacheKey,
                     article: nextArticle,
                 };
-                hasResolvedArticleRef.current = nextArticle !== null;
+                resolvedLayoutKeyRef.current = nextArticle ? layoutCacheKey : null;
                 setArticle(nextArticle);
                 setIsLayoutPending(false);
             }, delay);
