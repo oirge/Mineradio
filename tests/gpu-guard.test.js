@@ -20,7 +20,7 @@ const {
   gpuSwitchesForMode,
   isLowestGpuMode,
   noteGpuFailure,
-  noteGpuRecoverySuccess,
+  finishGpuRecoveryProbe,
   normalizeGpuMode,
   OPT_IN_GPU_SWITCHES,
   resolveGpuMode,
@@ -217,14 +217,16 @@ test('正常退出和外部终止不属于 GPU 驱动故障', () => {
 });
 
 test('软件档冷却后只探测兼容硬件，先保留软件回退与持久化尝试标记', () => {
-  const saved = { gpuMode: 'software', gpuFailureAt: 1000, appVersion: '2.5.2', customSetting: 42 };
-  assert.equal(resolveGpuMode(saved, { at: 1000 + GPU_RECOVERY_FIRST_DELAY_MS - 1 }).mode, 'software');
-  const probe = resolveGpuMode(saved, { at: 1000 + GPU_RECOVERY_FIRST_DELAY_MS, appVersion: '2.5.2' });
+  const saved = { gpuMode: 'software', gpuFailureAt: 1000, appVersion: '2.8.4', customSetting: 42 };
+  const retryAt = 1000 + GPU_FAILURE_WINDOW_MS;
+  assert.equal(resolveGpuMode(saved, { at: retryAt - 1, appVersion: '2.8.5' }).mode, 'software');
+  const probe = resolveGpuMode(saved, { at: retryAt, appVersion: '2.8.5' });
   assert.equal(probe.mode, 'compatible');
   assert.equal(probe.recoveryProbe, true);
   assert.equal(probe.startupState.gpuMode, 'software');
   assert.equal(probe.startupState.gpuRecoveryPending, true);
   assert.equal(probe.startupState.gpuRecoveryAttempts, 1);
+  assert.equal(probe.startupState.appVersion, '2.8.5');
   assert.equal(probe.startupState.customSetting, 42);
   assert.equal(saved.gpuRecoveryAttempts, undefined, '决策函数不能偷偷修改输入存档');
 });
@@ -290,15 +292,19 @@ test('历史大次数或异常计数不会永久取消恢复，试运行计数�
 
 test('试运行必须达到稳定时长且确认真实硬件加速后才持久化 compatible', () => {
   const probe = resolveGpuMode({ gpuMode: 'software' }, { at: 1000 });
-  const early = noteGpuRecoverySuccess(probe.startupState, {
+  const early = finishGpuRecoveryProbe(probe.startupState, {
     mode: 'compatible', at: 1000 + GPU_RECOVERY_STABLE_MS - 1, hardwareAccelerated: true,
   });
   assert.equal(early, null);
-  const softwareOnly = noteGpuRecoverySuccess(probe.startupState, {
+  const softwareOnly = finishGpuRecoveryProbe(probe.startupState, {
     mode: 'compatible', at: 1000 + GPU_RECOVERY_STABLE_MS, hardwareAccelerated: false,
   });
-  assert.equal(softwareOnly, null);
-  const stable = noteGpuRecoverySuccess(probe.startupState, {
+  assert.equal(softwareOnly.gpuMode, 'software');
+  assert.equal(softwareOnly.gpuRecoveryPending, false);
+  const nextRetry = 1000 + 60 * 60 * 1000;
+  assert.equal(resolveGpuMode(softwareOnly, { at: nextRetry - 1 }).mode, 'software');
+  assert.equal(resolveGpuMode(softwareOnly, { at: nextRetry }).recoveryProbe, true);
+  const stable = finishGpuRecoveryProbe(probe.startupState, {
     mode: 'compatible', at: 1000 + GPU_RECOVERY_STABLE_MS, hardwareAccelerated: true,
   });
   assert.equal(stable.gpuMode, 'compatible');
@@ -311,7 +317,7 @@ test('试运行必须达到稳定时长且确认真实硬件加速后才持久�
 test('成功恢复后清空连续试探次数，下次故障重新使用首次冷却', () => {
   const probe = resolveGpuMode({ gpuMode: 'software', gpuRecoveryAttempts: 20 }, { at: 1000 });
   const stableAt = 1000 + GPU_RECOVERY_STABLE_MS;
-  const stable = noteGpuRecoverySuccess(probe.startupState, {
+  const stable = finishGpuRecoveryProbe(probe.startupState, {
     mode: 'compatible', at: stableAt, hardwareAccelerated: true,
   });
   assert.equal(stable.gpuRecoveryAttempts, 0);
@@ -326,10 +332,10 @@ test('成功恢复后清空连续试探次数，下次故障重新使用首次�
 test('迟到的稳定回调不允许把已失败或其他档位写回硬件', () => {
   const probe = resolveGpuMode({ gpuMode: 'software' }, { at: 1000 });
   const failure = noteGpuFailure(probe.startupState, { mode: 'compatible', at: 2000 });
-  assert.equal(noteGpuRecoverySuccess(failure.state, {
+  assert.equal(finishGpuRecoveryProbe(failure.state, {
     mode: 'compatible', at: 1000 + GPU_RECOVERY_STABLE_MS, hardwareAccelerated: true,
   }), null);
-  assert.equal(noteGpuRecoverySuccess(probe.startupState, {
+  assert.equal(finishGpuRecoveryProbe(probe.startupState, {
     mode: 'software', at: 1000 + GPU_RECOVERY_STABLE_MS, hardwareAccelerated: true,
   }), null);
 });
