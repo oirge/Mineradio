@@ -9135,7 +9135,7 @@ function probeLocalLibraryDb() {
   localLibraryDbState.promise = (async function(){
     var ok = false;
     try {
-      var status = await api.localLibraryDbStatus();
+      var status = await api.localLibraryDbStatus({ details: false });
       ok = !!(status && status.ok && status.available);
       localLibraryDbState.status = status || null;
     } catch (e) {
@@ -48621,8 +48621,26 @@ function startMainRenderLoopAfterHome() {
     mainRenderStartupReady = true;
     resumeMainRenderLoop('startup');
   }
-  if (document.hidden) start();
-  // Give the controls and startup restore a frame before WebGL links the visible shaders.
-  else requestAnimationFrame(function(){ setTimeout(start, 0); });
+  if (document.hidden || isMainSceneHiddenByFolia()) {
+    start();
+    return;
+  }
+  var paintName = 'first-contentful-paint';
+  if (!window.PerformanceObserver || !PerformanceObserver.supportedEntryTypes?.includes('paint') ||
+      performance.getEntriesByName(paintName, 'paint').length) {
+    requestAnimationFrame(function(){ setTimeout(start, 0); });
+    return;
+  }
+  // A RAF can run before Chromium has presented any content. Keep the initial WebGL allocation behind paint.
+  var observer = new PerformanceObserver(function(entries) {
+    if (entries.getEntriesByName(paintName, 'paint').length) startAfterPaint();
+  });
+  var fallback = setTimeout(startAfterPaint, 400);
+  function startAfterPaint() {
+    observer.disconnect();
+    clearTimeout(fallback);
+    if (!mainRenderStartupReady) start();
+  }
+  observer.observe({ type: 'paint', buffered: true });
 }
 document.addEventListener('DOMContentLoaded', startMainRenderLoopAfterHome);

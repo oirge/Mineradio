@@ -38,8 +38,10 @@ const PERSISTENT_UI_STATE_KEYS = [
 
 function restorePersistentUiState() {
   try {
-    const values = ipcRenderer.sendSync('mineradio-ui-state-read-sync') || {};
-    PERSISTENT_UI_STATE_KEYS.forEach((key) => {
+    const missing = PERSISTENT_UI_STATE_KEYS.filter((key) => window.localStorage.getItem(key) == null);
+    if (!missing.length) return;
+    const values = ipcRenderer.sendSync('mineradio-ui-state-read-sync', missing) || {};
+    missing.forEach((key) => {
       if (typeof values[key] !== 'string') return;
       if (window.localStorage.getItem(key) != null) return;
       window.localStorage.setItem(key, values[key]);
@@ -104,7 +106,7 @@ contextBridge.exposeInMainWorld('desktopWindow', {
   readLocalFileRange: (filePath, start, end) => ipcRenderer.invoke('mineradio-local-file-read-range', filePath, start, end),
   readLocalFileDataUrl: (filePath) => ipcRenderer.invoke('mineradio-local-file-read-data-url', filePath),
   // 本地曲库 SQLite：文件指纹 + 路径索引常驻磁盘，几万首歌启动不再重放整包 JSON。
-  localLibraryDbStatus: () => ipcRenderer.invoke('mineradio-local-library-db-status'),
+  localLibraryDbStatus: (options) => ipcRenderer.invoke('mineradio-local-library-db-status', options),
   loadLocalLibraryDb: (folderPath, options) => ipcRenderer.invoke('mineradio-local-library-db-load', String(folderPath || ''), options || {}),
   saveLocalLibraryDbIndex: (folderPath, records) => ipcRenderer.invoke('mineradio-local-library-db-save-index', String(folderPath || ''), records || []),
   clearLocalLibraryDb: (folderPath) => ipcRenderer.invoke('mineradio-local-library-db-clear', String(folderPath || '')),

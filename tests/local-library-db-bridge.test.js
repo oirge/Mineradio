@@ -69,8 +69,8 @@ function createFakeShell(options) {
   const shell = {
     isDesktop: true,
     /** @returns {Promise<object>} 返回存储状态。 */
-    localLibraryDbStatus: async () => {
-      calls.push({ method: 'localLibraryDbStatus', args: [] });
+    localLibraryDbStatus: async (statusOptions) => {
+      calls.push({ method: 'localLibraryDbStatus', args: [statusOptions] });
       if (opts.statusThrows) throw new Error('status failed');
       return opts.status === undefined ? { ok: true, available: true, files: 3 } : opts.status;
     },
@@ -116,7 +116,9 @@ async function testProbeRunsOnce() {
   assert.equal(a, true);
   assert.equal(b, true);
   assert.equal(await context.api.probeLocalLibraryDb(), true);
-  assert.equal(fake.calls.filter((call) => call.method === 'localLibraryDbStatus').length, 1);
+  const calls = fake.calls.filter((call) => call.method === 'localLibraryDbStatus');
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].args[0].details, false);
   assert.equal(context.api.localLibraryDbActive(), true);
   assert.equal(context.localLibraryDbState.status.files, 3);
   assert.equal(context.localLibraryDbState.promise, null);

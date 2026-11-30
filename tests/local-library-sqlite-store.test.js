@@ -67,6 +67,9 @@ function scanPayload(folderPath, files, extra) {
  */
 async function testSchemaAndStatus() {
   await withStore(async (handle) => {
+    assert.deepEqual(handle.getStatus({ details: false }), {
+      ok: true, available: true, supported: true, filePath: handle.filePath, schema: store.LOCAL_LIBRARY_DB_SCHEMA_VERSION,
+    });
     const status = handle.getStatus();
     assert.equal(status.ok, true);
     assert.equal(status.available, true);

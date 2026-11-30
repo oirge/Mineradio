@@ -31,6 +31,36 @@ function plain(value) {
   return JSON.parse(JSON.stringify(value));
 }
 
+test('初始主渲染等待首个内容帧并在没有绘制通知时兜底一次', () => {
+  for (const paintReported of [true, false]) {
+    let callback;
+    let fallback;
+    let disconnected = 0;
+    const starts = [];
+    class Observer {
+      static supportedEntryTypes = ['paint'];
+      constructor(fn) { callback = fn; }
+      observe(options) { assert.deepEqual(plain(options), { type: 'paint', buffered: true }); }
+      disconnect() { disconnected += 1; }
+    }
+    const context = {
+      PerformanceObserver: Observer, window: { PerformanceObserver: Observer }, document: { hidden: false },
+      mainRenderStartupReady: false, isMainSceneHiddenByFolia: () => false,
+      performance: { getEntriesByName: () => [] },
+      resumeMainRenderLoop: (reason) => starts.push(reason),
+      setTimeout(fn) { fallback = fn; return 1; }, clearTimeout() {},
+    };
+    vm.runInNewContext(extractFunction('startMainRenderLoopAfterHome') + '\nstartMainRenderLoopAfterHome();', context);
+    callback({ getEntriesByName: () => [] });
+    assert.deepEqual(starts, []);
+    if (paintReported) callback({ getEntriesByName: () => [{ name: 'first-contentful-paint' }] });
+    else fallback();
+    assert.equal(disconnected, 1);
+    assert.deepEqual(starts, ['startup']);
+    assert.equal(context.mainRenderStartupReady, true);
+  }
+});
+
 function loadStartupHarness(setup = {}) {
   const frames = [];
   const timers = [];

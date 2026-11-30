@@ -1262,11 +1262,14 @@ function createLocalLibraryStore(options) {
 
   /**
    * 汇报存储状态。渲染层据此决定走 SQLite 还是回落 IndexedDB。
+   * @param {{details?:boolean}=} options 是否统计文件大小与表行数。
    * @returns {object} 状态快照。
    */
-  function getStatus() {
+  function getStatus(options) {
     if (!sqlite) return { ok: false, available: false, supported: false, error: 'SQLITE_UNAVAILABLE', filePath: dbPath };
     if (!ensureOpen()) return { ok: false, available: false, supported: true, error: openError || 'SQLITE_OPEN_FAILED', filePath: dbPath };
+    const status = { ok: true, available: true, supported: true, filePath: dbPath, schema: LOCAL_LIBRARY_DB_SCHEMA_VERSION };
+    if (options && options.details === false) return status;
     let bytes = 0;
     try {
       bytes = fs.statSync(dbPath).size;
@@ -1283,11 +1286,7 @@ function createLocalLibraryStore(options) {
       return statement ? toInt((statement.get() || {}).total) : 0;
     }
     return {
-      ok: true,
-      available: true,
-      supported: true,
-      filePath: dbPath,
-      schema: LOCAL_LIBRARY_DB_SCHEMA_VERSION,
+      ...status,
       bytes: bytes,
       roots: countOf('roots'),
       files: countOf('files'),

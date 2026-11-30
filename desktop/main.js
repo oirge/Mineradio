@@ -4883,12 +4883,21 @@ ipcMain.handle('mineradio-import-plugin-file', trustedMainFrameHandler(async (ev
   }
 }));
 
-ipcMain.on('mineradio-ui-state-read-sync', (event) => {
+ipcMain.on('mineradio-ui-state-read-sync', (event, keys) => {
   if (!isTrustedMainFrameSender(event)) {
     event.returnValue = {};
     return;
   }
-  event.returnValue = readDesktopUiState().values || {};
+  const values = readDesktopUiState().values || {};
+  if (!Array.isArray(keys)) {
+    event.returnValue = values;
+    return;
+  }
+  const missingValues = {};
+  for (const key of keys) {
+    if (DESKTOP_UI_STATE_KEYS.has(key) && typeof values[key] === 'string') missingValues[key] = values[key];
+  }
+  event.returnValue = missingValues;
 });
 
 ipcMain.handle('mineradio-ui-state-write', trustedMainFrameHandler(async (_event, patch) => {
@@ -4971,7 +4980,7 @@ function withLocalLibraryStore(run) {
   }
 }
 
-ipcMain.handle('mineradio-local-library-db-status', trustedMainFrameHandler(() => withLocalLibraryStore((store) => store.getStatus())));
+ipcMain.handle('mineradio-local-library-db-status', trustedMainFrameHandler((_event, options) => withLocalLibraryStore((store) => store.getStatus(options))));
 
 ipcMain.handle('mineradio-local-library-db-load', trustedMainFrameHandler((_event, folderPath, options) => {
   if (!folderPath) return { ok: false, error: 'LOCAL_LIBRARY_PATH_EMPTY' };

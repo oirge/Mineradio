@@ -51,6 +51,7 @@ const { writableRoot: APP_ROOT, resourceRoot: RESOURCE_ROOT } = resolveRuntimeAp
 const { authorizeApiMutation } = require(path.join(RESOURCE_ROOT, 'desktop', 'api-session-authorization'));
 const { requestTranslation } = require(path.join(RESOURCE_ROOT, 'desktop', 'translation-client'));
 const { listenOnLoopback } = require(path.join(RESOURCE_ROOT, 'desktop', 'local-server-listener'));
+const { ensureSystemCertificateAuthorities, fetchWithSystemCertificateAuthorities } = require(path.join(RESOURCE_ROOT, 'desktop', 'system-certificate-authorities'));
 let apiSessionToken = '';
 let translationSettingsProvider = null;
 function setApiSessionToken(token) {
@@ -113,27 +114,6 @@ const installerReusePromises = new Map();
 let updateVerifyChunkBuffer = null;
 let updateInfoCache = null;
 let latestUpdateInfoPromise = null;
-
-function applySystemCertificateAuthorities() {
-  try {
-    if (typeof tls.getCACertificates !== 'function' || typeof tls.setDefaultCACertificates !== 'function') return;
-    const bundled = tls.getCACertificates('default') || [];
-    const system = tls.getCACertificates('system') || [];
-    if (!system.length) return;
-    const seen = new Set();
-    const merged = [];
-    bundled.concat(system).forEach(cert => {
-      if (!cert || seen.has(cert)) return;
-      seen.add(cert);
-      merged.push(cert);
-    });
-    if (merged.length > bundled.length) tls.setDefaultCACertificates(merged);
-  } catch (e) {
-    console.warn('[TLS] system CA merge skipped:', e.message);
-  }
-}
-
-applySystemCertificateAuthorities();
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -873,7 +853,7 @@ async function readUpdateManifest(ref) {
   const value = String(ref || '').trim();
   if (!value) throw new Error('UPDATE_MANIFEST_MISSING');
   if (/^https:\/\//i.test(value)) {
-    const resp = await fetch(value, {
+    const resp = await fetchWithSystemCertificateAuthorities(value, {
       headers: { 'User-Agent': `Mineradio/${APP_VERSION}` },
     });
     if (!resp.ok) throw new Error('Update manifest ' + resp.status);
@@ -1104,7 +1084,7 @@ async function fetchWithTimeout(url, opts, timeoutMs) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs || 12000);
   try {
-    return await fetch(url, Object.assign({}, opts || {}, { signal: controller.signal }));
+    return await fetchWithSystemCertificateAuthorities(url, Object.assign({}, opts || {}, { signal: controller.signal }));
   } finally {
     clearTimeout(timer);
   }
@@ -1207,7 +1187,7 @@ async function fetchLatestUpdateInfoUncached() {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 8500);
   try {
-    const resp = await fetch(apiUrl, {
+    const resp = await fetchWithSystemCertificateAuthorities(apiUrl, {
       signal: controller.signal,
       headers: {
         'User-Agent': `Mineradio/${APP_VERSION}`,
@@ -1985,7 +1965,8 @@ function ensureMirrorCanBeVerified(job, candidate) {
  */
 function openUpdateRouteResponse(job, url, options) {
   const proxy = job && job.proxyTarget;
-  if (!proxy) return fetch(url, options);
+  if (!proxy) return fetchWithSystemCertificateAuthorities(url, options);
+  ensureSystemCertificateAuthorities();
   return fetchThroughUpdateProxy(proxy, url, options);
 }
 /**

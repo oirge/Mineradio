@@ -674,7 +674,7 @@
   function isDesktopFullscreen() { var b = document.body; return !!(b && b.classList && b.classList.contains && b.classList.contains('desktop-fullscreen')) || !!document.fullscreenElement; }
   function isImmersive() { return active || isDesktopFullscreen(); }
   function syncImmersiveController() { if (isImmersive()) startChromeAutoHide(); else stopChromeAutoHide(); }
-  function setInterface(mode) {
+  function setInterface(mode, restoring) {
     var next = mode === 'folia';
     if (next) ensureFrame();
     if (active === next) { syncInterfaceTransparency(); return getState(); }
@@ -684,7 +684,9 @@
     document.body.classList.remove('cursor-hidden');
     var mount = document.getElementById('folia-interface');
     if (mount) { mount.hidden = !active; mount.setAttribute('aria-hidden', String(!active)); }
-    setOriginalVisualsVisible(!active); updateButtons();
+    setOriginalVisualsVisible(!active);
+    if (restoring) global.refreshFoliaUiLanguage();
+    else updateButtons();
     if (active) startChromeAutoHide(); else syncImmersiveController();
     try {
       if (typeof global.setPersistentLocalStorageItem === 'function') global.setPersistentLocalStorageItem(MODE_KEY, active ? 'folia' : 'mineradio');
@@ -694,7 +696,7 @@
     event('visibility', { active: active }); stopTimers();
     if (!active) trackPageIndexes = new WeakMap();
     if (active) { tick(); audioTick(); if (frame) frame.focus(); }
-    return getState();
+    if (!restoring) return getState();
   }
   function stopTimers() {
     if (tickTimer) global.clearTimeout(tickTimer);
@@ -1077,7 +1079,7 @@
   observeMutation('clearCustomCoverForCurrent', 'custom-cover');
   observeMutation('writeSpecialLikedSongRefs', 'favorites');
   observeMutation('markQueueContentChanged', 'queue'); observeMutation('applyLyricsState', 'lyrics');
-  observeMutation('bumpStageLyricRows', 'lyrics'); global.refreshFoliaUiLanguage();
+  observeMutation('bumpStageLyricRows', 'lyrics');
   if (global.MineradioSonicWorkshop) {
     var workshopPresetChanged = global.MineradioSonicWorkshop.onPresetChange;
     global.MineradioSonicWorkshop.onPresetChange = function () {
@@ -1085,9 +1087,10 @@
       return workshopPresetChanged.apply(this, arguments);
     };
   }
-  try { if (global.localStorage.getItem(MODE_KEY) === 'folia') setInterface('folia'); } catch (error) { console.warn('[FoliaHostRestore]', error); }
+  try { if (global.localStorage.getItem(MODE_KEY) === 'folia') setInterface('folia', true); } catch (error) { console.warn('[FoliaHostRestore]', error); }
   finally {
     if (!active) {
+      global.refreshFoliaUiLanguage();
       var earlyFrame = document.getElementById('folia-frame');
       if (earlyFrame) earlyFrame.remove();
     }
