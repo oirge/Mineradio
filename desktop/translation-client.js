@@ -1,5 +1,7 @@
 'use strict';
 
+const { fetchWithSystemCertificateAuthorities } = require('./system-certificate-authorities');
+
 const TRANSLATION_RESPONSE_MAX_BYTES = 400000;
 const TRANSLATION_TIMEOUT_MS = 45000;
 
@@ -55,7 +57,7 @@ async function requestTranslation(configuration, messages, options = {}) {
   try {
     const headers = { 'Content-Type': 'application/json', Accept: 'application/json' };
     if (configuration.apiKey) headers.Authorization = 'Bearer ' + configuration.apiKey;
-    const response = await (options.fetch || fetch)(configuration.endpoint, {
+    const response = await (options.fetch || fetchWithSystemCertificateAuthorities)(configuration.endpoint, {
       method: 'POST', headers, redirect: 'error', signal: controller.signal,
       body: JSON.stringify({ model: configuration.model, temperature: options.temperature == null ? .1 : options.temperature, messages, stream: false }),
     });

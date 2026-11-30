@@ -70,6 +70,8 @@ function loadFastestRouteHarness() {
     clearTimeout,
     setTimeout,
     fetch: rejectUnexpectedFetch,
+    ensureSystemCertificateAuthorities() {},
+    fetchWithSystemCertificateAuthorities(url, options) { return context.fetch(url, options); },
     UPDATE_ROUTE_PROBE_BYTES: 128 * 1024,
     UPDATE_ROUTE_PROBE_TIMEOUT_MS: 4000,
     APP_VERSION: '1.5.0',

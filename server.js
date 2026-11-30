@@ -51,6 +51,7 @@ const { writableRoot: APP_ROOT, resourceRoot: RESOURCE_ROOT } = resolveRuntimeAp
 const { authorizeApiMutation } = require(path.join(RESOURCE_ROOT, 'desktop', 'api-session-authorization'));
 const { requestTranslation } = require(path.join(RESOURCE_ROOT, 'desktop', 'translation-client'));
 const { listenOnLoopback } = require(path.join(RESOURCE_ROOT, 'desktop', 'local-server-listener'));
+const { ensureSystemCertificateAuthorities, fetchWithSystemCertificateAuthorities } = require(path.join(RESOURCE_ROOT, 'desktop', 'system-certificate-authorities'));
 let apiSessionToken = '';
 let translationSettingsProvider = null;
 function setApiSessionToken(token) {
@@ -105,35 +106,16 @@ const UPDATE_VERIFY_CHUNK_BYTES = 1024 * 1024;
 const PATCH_ALLOWED_ROOTS = new Set(['public', 'desktop', 'build']);
 const PATCH_ALLOWED_FILES = new Set(['server.js', 'package.json', 'package-lock.json']);
 const UPDATE_FALLBACK_NOTES = [
-  'Windows 播放器启动时由本地服务直接绑定端口，省去一次探测绑定；端口占用时继续选择下一个可用端口。',
-  '修复 Folia 快速切换中英文时，较早请求的词表迟到而让界面短暂切回旧语言的问题。',
+  '加快 Windows 打开主窗口和首页的速度，按需恢复已保存的设置。',
+  '加快已索引本地曲库的恢复，尤其是分布在多个文件夹的大曲库。',
+  '减少记住 Folia 时的重复界面初始化，更快进入歌词页。',
+  'DIY 设置面板在首次展开时准备液态玻璃效果，减少启动时的绘制开销。',
 ];
 const updateDownloadJobs = new Map();
 const installerReusePromises = new Map();
 let updateVerifyChunkBuffer = null;
 let updateInfoCache = null;
 let latestUpdateInfoPromise = null;
-
-function applySystemCertificateAuthorities() {
-  try {
-    if (typeof tls.getCACertificates !== 'function' || typeof tls.setDefaultCACertificates !== 'function') return;
-    const bundled = tls.getCACertificates('default') || [];
-    const system = tls.getCACertificates('system') || [];
-    if (!system.length) return;
-    const seen = new Set();
-    const merged = [];
-    bundled.concat(system).forEach(cert => {
-      if (!cert || seen.has(cert)) return;
-      seen.add(cert);
-      merged.push(cert);
-    });
-    if (merged.length > bundled.length) tls.setDefaultCACertificates(merged);
-  } catch (e) {
-    console.warn('[TLS] system CA merge skipped:', e.message);
-  }
-}
-
-applySystemCertificateAuthorities();
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -873,7 +855,7 @@ async function readUpdateManifest(ref) {
   const value = String(ref || '').trim();
   if (!value) throw new Error('UPDATE_MANIFEST_MISSING');
   if (/^https:\/\//i.test(value)) {
-    const resp = await fetch(value, {
+    const resp = await fetchWithSystemCertificateAuthorities(value, {
       headers: { 'User-Agent': `Mineradio/${APP_VERSION}` },
     });
     if (!resp.ok) throw new Error('Update manifest ' + resp.status);
@@ -1104,7 +1086,7 @@ async function fetchWithTimeout(url, opts, timeoutMs) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs || 12000);
   try {
-    return await fetch(url, Object.assign({}, opts || {}, { signal: controller.signal }));
+    return await fetchWithSystemCertificateAuthorities(url, Object.assign({}, opts || {}, { signal: controller.signal }));
   } finally {
     clearTimeout(timer);
   }
@@ -1207,7 +1189,7 @@ async function fetchLatestUpdateInfoUncached() {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 8500);
   try {
-    const resp = await fetch(apiUrl, {
+    const resp = await fetchWithSystemCertificateAuthorities(apiUrl, {
       signal: controller.signal,
       headers: {
         'User-Agent': `Mineradio/${APP_VERSION}`,
@@ -1985,7 +1967,8 @@ function ensureMirrorCanBeVerified(job, candidate) {
  */
 function openUpdateRouteResponse(job, url, options) {
   const proxy = job && job.proxyTarget;
-  if (!proxy) return fetch(url, options);
+  if (!proxy) return fetchWithSystemCertificateAuthorities(url, options);
+  ensureSystemCertificateAuthorities();
   return fetchThroughUpdateProxy(proxy, url, options);
 }
 /**
@@ -2139,6 +2122,8 @@ async function probeUpdateDownloadCandidate(job, candidate, index) {
 async function rankUpdateDownloadCandidates(job, candidates) {
   const list = Array.isArray(candidates) ? candidates.slice() : [];
   if (list.length < 2) return list;
+  // Load the common trust store before timing any individual route.
+  ensureSystemCertificateAuthorities();
   prepareUpdateRouteSelection(job, list.length);
   const probePromises = [];
   for (let i = 0; i < list.length; i++) {

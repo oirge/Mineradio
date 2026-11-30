@@ -24,7 +24,7 @@ import zlib
 from playwright.sync_api import Error as PlaywrightError, sync_playwright
 
 
-def make_library(folder, songs):
+def make_library(folder, songs, split_roots):
     folder.mkdir()
     audio = folder / 'import.wav'
     rate = 8000
@@ -41,8 +41,10 @@ def make_library(folder, songs):
     library = folder / 'library'
     library.mkdir()
     for first in range(0, songs, 100):
-        album = library / f'Album-{first // 100:03d}'
-        album.mkdir()
+        album_number = first // 100
+        root = library / f'Collection-{album_number % 2}' if split_roots else library
+        album = root / f'Album-{album_number:03d}'
+        album.mkdir(parents=True)
         pixel = bytes((first // 100 % 256, 90, 160))
         pixels = (b'\0' + pixel * 48) * 48
         png = (b'\x89PNG\r\n\x1a\n' + png_chunk(b'IHDR', struct.pack('>IIBBBBB', 48, 48, 8, 2, 0, 0, 0))
@@ -160,34 +162,77 @@ def launch(playwright, executable, version, profile, app_port, log_file):
 def read_startup(page, epoch):
     marks = page.wait_for_function("""() => {
       const home = performance.getEntriesByName('mineradio:home-revealed', 'mark')[0];
+      const script = performance.getEntriesByName('mineradio:script-start', 'mark')[0];
       const paint = performance.getEntriesByName('first-contentful-paint', 'paint')[0];
       return home && paint && window.desktopWindow && document.querySelector('#play-btn') && {
-        navigation: performance.timeOrigin, home: home.startTime, paint: paint.startTime
+        navigation: performance.timeOrigin, home: home.startTime, paint: paint.startTime,
+        script: script?.startTime ?? null
       };
     }""").json_value()
     navigation = marks['navigation'] - epoch
-    return {'navigationMs': round(navigation, 1), 'homeInitializedMs': round(navigation + marks['home'], 1),
-            'firstContentfulPaintMs': round(navigation + marks['paint'], 1),
-            'homeReadyMs': round(navigation + max(marks['home'], marks['paint']), 1)}
+    timings = {'navigationMs': round(navigation, 1), 'homeInitializedMs': round(navigation + marks['home'], 1),
+               'firstContentfulPaintMs': round(navigation + marks['paint'], 1),
+               'homeReadyMs': round(navigation + max(marks['home'], marks['paint']), 1)}
+    if marks['script'] is not None:
+        timings['hostScriptStartedMs'] = round(navigation + marks['script'], 1)
+    return timings
 
 
-def seed_library(page, folder, songs):
-    result = page.evaluate("""async folder => {
-      if (!saveLocalLibraryFolderPaths([folder])) return false;
+def seed_interface(page, key, value):
+    page.evaluate("""async ([key, value]) => {
+      localStorage.setItem(key, value);
+      const saved = await desktopWindow.backupUiState({ [key]: value, 'mineradio-visual-guide-seen-v2': '1' });
+      if (!saved?.ok) throw new Error('Unable to seed startup preference');
+    }""", [key, value])
+
+
+def observe_folia(page, epoch):
+    page.wait_for_function("document.getElementById('folia-interface')?.classList.contains('folia-ready')")
+    frame = page.frame(url=lambda url: '/vendor/folia/' in url)
+    if frame is None:
+        raise RuntimeError('Remembered Folia frame did not mount')
+    observed = frame.wait_for_function("""() =>
+      document.querySelector('[data-testid="local-player"][data-active="true"]') &&
+      document.querySelector('#root .local-welcome button') &&
+      performance.timeOrigin + performance.now()
+    """).json_value()
+    if frame.get_by_test_id('local-error').count():
+        raise RuntimeError('Folia showed an error during startup')
+    return round(observed - epoch, 1)
+
+
+def seed_library(page, folders, songs):
+    paths = [str(folder) for folder in folders]
+    result = page.evaluate("""async folders => {
+      if (!saveLocalLibraryFolderPaths(folders)) return false;
       setPersistentLocalStorageItem('mineradio-visual-guide-seen-v2', '1');
       setPersistentLocalStorageItem('mineradio-auto-playback-v1', 'off');
       return await reloadLocalLibraryFromAllRoots({ autoPlay: false });
-    }""", str(folder))
+    }""", paths)
     if not result:
         raise RuntimeError('Synthetic music library did not import')
     page.wait_for_function('count => localLibraryReady && localLibrarySongs.length === count', arg=songs)
-    page.wait_for_function("""async ([folder, count]) => {
-      const snapshot = await desktopWindow.loadLocalLibraryDb(folder, { index: false });
-      return snapshot?.ok && snapshot.audioCount === count && snapshot.indexSavedAt > 0;
-    }""", arg=[str(folder), songs], polling=250, timeout=60000)
+    if len(paths) > 1:
+        page.evaluate("""async folders => {
+          // All roots have complete SQLite indexes before the timed launches.
+          for (const folder of folders) {
+            const prefix = normalizeLocalLibraryPathKey(folder) + '/';
+            const records = localLibrarySongs.filter(song => localLibraryPathKeyFromSong(song).startsWith(prefix))
+              .map(localLibraryIndexRecord);
+            const result = await desktopWindow.saveLocalLibraryDbIndex(folder, records);
+            if (!records.length || !result?.ok || result.saved !== records.length) {
+              throw new Error('Unable to seed the complete multi-root SQLite indexes');
+            }
+          }
+        }""", paths)
+    page.wait_for_function("""async ([folders, count]) => {
+      const snapshots = await Promise.all(folders.map(folder => desktopWindow.loadLocalLibraryDb(folder, { index: false })));
+      return snapshots.every(snapshot => snapshot?.ok && snapshot.indexSavedAt > 0) &&
+        snapshots.reduce((total, snapshot) => total + snapshot.audioCount, 0) === count;
+    }""", arg=[paths, songs], polling=250, timeout=60000)
 
 
-def playback_probe(page, selector, event, action):
+def playback_probe(page, selector, event, action, epoch):
     page.evaluate("""([selector, event]) => {
       document.querySelector(selector).addEventListener(event, () => {
         const audio = window.audio;
@@ -200,15 +245,17 @@ def playback_probe(page, selector, event, action):
       const audio = window.audio;
       if (!probe || !audio || audio.paused || audio.error || audio.muted || audio.volume <= 0 || audio.readyState < 2) return false;
       const start = audio === probe.audio && audio.currentSrc === probe.src ? probe.time : 0;
-      return audio.currentTime - start >= 0.025 && performance.now() - probe.at;
+      if (!(audio.currentTime - start >= 0.025)) return false;
+      const now = performance.now();
+      return { afterAction: now - probe.at, observedAt: performance.timeOrigin + now };
     }""").json_value()
-    return round(result, 1)
+    return round(result['afterAction'], 1), round(result['observedAt'] - epoch, 1)
 
 
 def summarize(samples):
     metrics = {}
     for key in samples[0].keys() - {'sample'}:
-        values = [sample[key] for sample in samples]
+        values = [sample[key] for sample in samples if key in sample]
         metrics[key] = {'median': round(statistics.median(values), 1), 'min': min(values), 'max': max(values)}
     return metrics
 
@@ -219,7 +266,9 @@ def main():
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--baseline', default='2.7.9')
     parser.add_argument('--candidate', default='2.8.0')
+    parser.add_argument('--baseline-executable', type=Path)
     parser.add_argument('--candidate-executable', type=Path)
+    parser.add_argument('--remembered-interfaces', action='store_true')
     parser.add_argument('--songs', type=int, default=5000)
     parser.add_argument('--repeats', type=int, default=6)
     args = parser.parse_args()
@@ -228,49 +277,73 @@ def main():
     if not 1 <= args.songs <= 10000 or not 1 <= args.repeats <= 20:
         parser.error('Use 1–10,000 songs and 1–20 repetitions')
     versions = (args.baseline, args.candidate)
-    if versions[0] == versions[1] or not all(re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', version) for version in versions):
-        parser.error('Use two different three-part release versions')
-    baseline = args.releases / args.baseline / 'Mineradio-oirge.exe'
+    if not all(re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', version) for version in versions):
+        parser.error('Use three-part release versions')
+    if args.baseline == args.candidate and not args.candidate_executable:
+        parser.error('Specify --candidate-executable to compare a build with its matching release version')
+    baseline = args.baseline_executable or args.releases / args.baseline / 'Mineradio-oirge.exe'
     candidate = args.candidate_executable or args.releases / args.candidate / 'Mineradio-oirge.exe'
-    releases = {version: executable.resolve(strict=True) for version, executable in zip(versions, (baseline, candidate))}
+    labels = (args.baseline, 'candidate' if args.baseline == args.candidate else args.candidate)
+    release_versions = dict(zip(labels, versions))
+    releases = {label: executable.resolve(strict=True) for label, executable in zip(labels, (baseline, candidate))}
     args.output.mkdir(parents=True, exist_ok=True)
-    folder, audio = make_library(args.releases / 'generated-media', args.songs)
+    split_roots = args.remembered_interfaces and args.songs > 100
+    folder, audio = make_library(args.releases / 'generated-media', args.songs, split_roots)
     unique = uuid4().hex[:12]
-    profiles = {version: f'bench-{unique}-{version.replace(".", "")}' for version in versions}
-    app_ports = {version: loopback_port() for version in versions}
+    profiles = {label: f'bench-{unique}-{label.replace(".", "")}' for label in labels}
+    app_ports = {label: loopback_port() for label in labels}
+    remembered = {
+        'rememberedDiy': ('mineradio-diy-player-mode-v1', '1'),
+        'rememberedFolia': ('mineradio-player-interface-v1', 'folia'),
+    } if args.remembered_interfaces else {}
+    libraries = {'savedLibrary': [folder]}
+    if split_roots:
+        libraries['savedMultiRootLibrary'] = sorted(folder.iterdir())
+    scenarios = ('freshEmpty', *libraries, *remembered)
     report = {'songs': args.songs, 'repeats': args.repeats, 'clock': 'ms', 'platform': os.environ.get('ImageOS'),
-              'imageVersion': os.environ.get('ImageVersion'), 'passed': False, 'errors': [], 'samples': {
-        version: {'freshEmpty': [], 'savedLibrary': []} for version in versions}}
+              'imageVersion': os.environ.get('ImageVersion'), 'versions': release_versions,
+              'passed': False, 'errors': [], 'samples': {
+        label: {scenario: [] for scenario in scenarios} for label in labels}}
     try:
         with sync_playwright() as playwright:
-            for version in versions:
-                with launch(playwright, releases[version], version, profiles[version], app_ports[version],
-                            args.output / f'{version}-seed.log') as (page, _, _):
-                    seed_library(page, folder, args.songs)
+            for label in labels:
+                for scenario, folders in libraries.items():
+                    with launch(playwright, releases[label], release_versions[label], f'{profiles[label]}-{scenario}',
+                                app_ports[label], args.output / f'{label}-{scenario}-seed.log') as (page, _, _):
+                        seed_library(page, folders, args.songs)
+                for scenario, (key, value) in remembered.items():
+                    with launch(playwright, releases[label], release_versions[label], f'{profiles[label]}-{scenario}',
+                                app_ports[label], args.output / f'{label}-{scenario}-seed.log') as (page, _, _):
+                        seed_interface(page, key, value)
             for sample in range(args.repeats):
-                for version in versions if sample % 2 == 0 else reversed(versions):
-                    for scenario in ('freshEmpty', 'savedLibrary'):
-                        profile = f'{profiles[version]}-empty-{sample}' if scenario == 'freshEmpty' else profiles[version]
-                        with launch(playwright, releases[version], version, profile, app_ports[version],
-                                    args.output / f'{version}-{scenario}-{sample + 1}.log') as (page, metrics, epoch):
+                for label in labels if sample % 2 == 0 else reversed(labels):
+                    for scenario in scenarios:
+                        suffix = f'empty-{sample}' if scenario == 'freshEmpty' else scenario
+                        profile = f'{profiles[label]}-{suffix}'
+                        with launch(playwright, releases[label], release_versions[label], profile, app_ports[label],
+                                    args.output / f'{label}-{scenario}-{sample + 1}.log') as (page, metrics, epoch):
                             if scenario == 'freshEmpty':
                                 if page.evaluate('() => localLibrarySongs.length || savedLocalLibraryFolderPaths().length'):
                                     raise RuntimeError('Empty profile unexpectedly contains local files')
                                 file_input = page.locator('#file-input')
-                                metrics['importToPlayingMs'] = playback_probe(
-                                    page, '#file-input', 'change', lambda: file_input.set_input_files(audio))
-                            else:
+                                metrics['importToPlayingMs'], metrics['startupToPlayingMs'] = playback_probe(
+                                    page, '#file-input', 'change', lambda: file_input.set_input_files(audio), epoch)
+                            elif scenario in libraries:
                                 observed = page.wait_for_function("""count => localLibraryRestoreStarted && localLibraryReady &&
                                     localLibrarySongs.length === count && playQueue.length === count && performance.timeOrigin + performance.now()
                                 """, arg=args.songs).json_value()
                                 metrics['libraryObservedReadyMs'] = round(observed - epoch, 1)
                                 if not page.evaluate('() => !window.audio || audio.paused'):
                                     raise RuntimeError('Audio started without a manual click')
-                                metrics['clickToPlayingMs'] = playback_probe(
-                                    page, '#play-btn', 'click', page.locator('#play-btn').click)
+                                metrics['clickToPlayingMs'], metrics['startupToPlayingMs'] = playback_probe(
+                                    page, '#play-btn', 'click', page.locator('#play-btn').click, epoch)
+                            elif scenario == 'rememberedFolia':
+                                metrics['foliaObservedReadyMs'] = observe_folia(page, epoch)
+                            elif not page.evaluate("document.body.classList.contains('diy-mode')"):
+                                raise RuntimeError('Saved DIY preference was not restored')
                             metrics['sample'] = sample + 1
-                        report['samples'][version][scenario].append(metrics)
-                        print(version, scenario, json.dumps(metrics), flush=True)
+                        report['samples'][label][scenario].append(metrics)
+                        print(label, scenario, json.dumps(metrics), flush=True)
         report['passed'] = True
     except Exception as error:
         report['errors'].append(str(error))

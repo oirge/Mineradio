@@ -996,9 +996,10 @@ async function syncLocalLibraryStoreFromScan(root, scan) {
  * 但直接按列构造对象，避免大曲库恢复时为每行多做一次浅拷贝。
  * @param {string} root 曲库根目录。
  * @param {object} row 数据库 files 行。
+ * @param {boolean} includeFileDetails 是否需要供播放器使用的完整文件描述。
  * @returns {object|null} 文件描述。
  */
-function localLibraryStoreFileRecordFromRow(root, row) {
+function localLibraryStoreFileRecordFromRow(root, row, includeFileDetails) {
   const rel = normalizeLocalLibraryRelPath(row && row.rel_path || '');
   if (!rel) return null;
   const abs = path.resolve(root, rel);
@@ -1007,6 +1008,7 @@ function localLibraryStoreFileRecordFromRow(root, row) {
   const ext = String(row.ext || path.extname(name) || '').toLowerCase();
   if (!LOCAL_LIBRARY_EXTS.has(ext)) return null;
   const webkitRelativePath = localLibraryRelativePath(root, rel);
+  if (!includeFileDetails) return { fullPath: abs, relativePath: webkitRelativePath };
   return {
     fullPath: abs,
     filePath: abs,
@@ -1024,7 +1026,7 @@ function localLibraryStoreFileRecordFromRow(root, row) {
  * 从 SQLite 一次性取回曲库文件列表、目录列表和索引记录。
  * 旧路径要先读 IndexedDB 快照、跨 IPC 送回主进程再逐条 rehydrate；这里一次查询直接拼好。
  * @param {string} folderPath 曲库根路径。
- * @param {{index?:boolean}=} options 是否附带索引记录。
+ * @param {{index?:boolean,snapshot?:boolean}=} options 是否读取索引与文件快照。
  * @returns {object|null} 还原结果，数据库不可用返回 null。
  */
 function loadLocalLibraryStoreRoot(folderPath, options) {
@@ -1038,21 +1040,22 @@ function loadLocalLibraryStoreRoot(folderPath, options) {
   }
   let loaded = null;
   try {
-    loaded = store.loadRoot(root);
+    loaded = store.loadRoot(root, options);
   } catch (e) {
     return { ok: false, error: e.message || 'LOCAL_LIBRARY_DB_LOAD_FAILED' };
   }
   if (!loaded || !loaded.ok) return loaded || null;
   const wantIndex = !options || options.index !== false;
+  const wantSnapshot = !options || options.snapshot !== false;
   const rows = loaded.files;
   const files = [];
   const records = wantIndex ? {} : null;
   let indexCount = 0;
   for (let i = 0; i < rows.length; i += 1) {
     const row = rows[i];
-    const record = localLibraryStoreFileRecordFromRow(root, row);
+    const record = localLibraryStoreFileRecordFromRow(root, row, wantSnapshot);
     if (!record) continue;
-    files.push(record);
+    if (wantSnapshot) files.push(record);
     // index_updated_at 只由渲染层索引回写设置，是「这一行已有解析过的元数据」的唯一判据。
     if (!wantIndex || !Number(row.index_updated_at) || !Number(row.is_audio)) continue;
     const songKey = String(row.song_key || '');
@@ -4883,12 +4886,22 @@ ipcMain.handle('mineradio-import-plugin-file', trustedMainFrameHandler(async (ev
   }
 }));
 
-ipcMain.on('mineradio-ui-state-read-sync', (event) => {
+ipcMain.on('mineradio-ui-state-read-sync', (event, keys) => {
   if (!isTrustedMainFrameSender(event)) {
     event.returnValue = {};
     return;
   }
-  event.returnValue = readDesktopUiState().values || {};
+  const values = readDesktopUiState().values || {};
+  if (!Array.isArray(keys)) {
+    event.returnValue = values;
+    return;
+  }
+  const missingValues = {};
+  for (const key of keys) {
+    // Older snapshots can contain restore keys outside the current write allowlist.
+    if (typeof key === 'string' && Object.hasOwn(values, key) && typeof values[key] === 'string') missingValues[key] = values[key];
+  }
+  event.returnValue = missingValues;
 });
 
 ipcMain.handle('mineradio-ui-state-write', trustedMainFrameHandler(async (_event, patch) => {
@@ -4971,11 +4984,13 @@ function withLocalLibraryStore(run) {
   }
 }
 
-ipcMain.handle('mineradio-local-library-db-status', trustedMainFrameHandler(() => withLocalLibraryStore((store) => store.getStatus())));
+ipcMain.handle('mineradio-local-library-db-status', trustedMainFrameHandler((_event, options) => withLocalLibraryStore((store) => store.getStatus(options))));
 
 ipcMain.handle('mineradio-local-library-db-load', trustedMainFrameHandler((_event, folderPath, options) => {
   if (!folderPath) return { ok: false, error: 'LOCAL_LIBRARY_PATH_EMPTY' };
   const result = loadLocalLibraryStoreRoot(folderPath, options || {});
+  // A string crosses Electron IPC and contextBridge without copying each file and index object.
+  if (result && result.ok && options && options.format === 'json') return JSON.stringify(result);
   return result || { ok: false, error: 'LOCAL_LIBRARY_DB_UNAVAILABLE' };
 }));
 

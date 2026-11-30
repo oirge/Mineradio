@@ -740,6 +740,28 @@ test('Folia 导航只允许第一层子 frame，拒绝异源错误端口与深�
 test('壁纸桥接页路径在主进程白名单与预设 8 之间保持一致', testWallpaperBridgePathStaysInSync);
 test('主窗口导航守卫拦截外部页面与非法 frame', testNavigationGuard);
 test('统一可信主 frame 校验拒绝非法 sender', testTrustedMainFrameSender);
+test('同步设置恢复只读取可信页面请求的持久化设置', () => {
+  const source = readMainSource();
+  const start = source.indexOf("ipcMain.on('mineradio-ui-state-read-sync'");
+  const end = source.indexOf('\n});', start) + 4;
+  let readState;
+  let reads = 0;
+  const values = { preferences: 'saved', playlist: 'large', 'mineradio-queue-snapshots-v1': 'legacy', malformed: {} };
+  vm.runInNewContext(source.slice(start, end), {
+    ipcMain: { on(_name, callback) { readState = callback; } },
+    isTrustedMainFrameSender: (event) => event.trusted,
+    readDesktopUiState() { reads += 1; return { values }; },
+  });
+  const untrusted = {};
+  readState(untrusted, ['preferences']);
+  assert.deepEqual(Object.keys(untrusted.returnValue), []);
+  assert.equal(reads, 0);
+  const trusted = { trusted: true };
+  readState(trusted, ['preferences', 'mineradio-queue-snapshots-v1', 'malformed', 'missing']);
+  assert.deepEqual({ ...trusted.returnValue }, { preferences: 'saved', 'mineradio-queue-snapshots-v1': 'legacy' });
+  readState(trusted);
+  assert.equal(trusted.returnValue, values);
+});
 test('非法 sender 不能扩大本地文件授权范围', testUntrustedSenderCannotExpandAuthorization);
 test('允许加载 Folia 不授予子 frame 文件扫描与读取 IPC 权限', testFoliaChildCannotUsePrivilegedIpc);
 test('可信主 frame 扫描授权后读取仍受根目录边界约束', testTrustedScanAuthorizesAndReadStaysBounded);
