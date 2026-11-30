@@ -59,8 +59,17 @@ jobs:
           foreach ($version in $hashes.Keys) {
             $name = "Mineradio-oirge-$version-Setup.exe"
             $installer = Join-Path $env:RUNNER_TEMP $name
-            gh release download "v$version" --repo "$env:GITHUB_REPOSITORY" --pattern "$name" --dir "$env:RUNNER_TEMP"
-            if ($LASTEXITCODE -ne 0) { throw "Download failed for $version" }
+            if ($version -eq '2.8.1') {
+              # GitHub does not return the draft release from its tag endpoint.
+              $asset = "$env:GITHUB_API_URL/repos/$env:GITHUB_REPOSITORY/releases/assets/798864685"
+              Invoke-WebRequest -Uri $asset -Headers @{
+                Authorization = "Bearer $env:GH_TOKEN"
+                Accept = 'application/octet-stream'
+              } -OutFile $installer
+            } else {
+              gh release download "v$version" --repo "$env:GITHUB_REPOSITORY" --pattern "$name" --dir "$env:RUNNER_TEMP"
+              if ($LASTEXITCODE -ne 0) { throw "Download failed for $version" }
+            }
             if ((Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash -ine $hashes[$version]) {
               throw "Release SHA256 mismatch for $version"
             }
