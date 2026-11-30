@@ -28,6 +28,9 @@ on:
         description: Enable detailed Playwright action logs
         type: boolean
         default: false
+      startup_baseline_ref:
+        description: Optional source ref to build as the baseline for startup-candidate
+        type: string
 
 permissions:
   contents: read
@@ -40,6 +43,12 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        if: inputs.browser_suite == 'startup-candidate' && inputs.startup_baseline_ref != ''
+        with:
+          ref: ${{ inputs.startup_baseline_ref }}
+          path: startup-baseline
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -55,15 +64,25 @@ jobs:
           cache-dependency-path: |
             package-lock.json
             vendor-src/folia/package-lock.json
-      - name: Build the Windows startup candidate
+      - name: Build Windows startup programs
         if: inputs.browser_suite == 'startup-candidate'
         shell: pwsh
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
-          npm ci
-          npm ci --prefix vendor-src/folia --ignore-scripts --no-audit --no-fund
-          npm run build:win:dir
+          $sources = @('.')
+          if (Test-Path -LiteralPath 'startup-baseline/package.json') { $sources += 'startup-baseline' }
+          foreach ($source in $sources) {
+            Push-Location -LiteralPath $source
+            try {
+              npm ci
+              npm ci --prefix vendor-src/folia --ignore-scripts --no-audit --no-fund
+              npm run build:win:dir
+            } finally {
+              Pop-Location
+            }
+          }
       - name: Download and unpack verified releases without installing
+        if: inputs.browser_suite == 'startup' || inputs.startup_baseline_ref == ''
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -99,8 +118,16 @@ jobs:
         if: inputs.browser_suite == 'startup-candidate'
         shell: pwsh
         run: |
+          $workspace = Join-Path $env:RUNNER_TEMP 'mineradio-startup'
+          New-Item -ItemType Directory -Path $workspace -Force | Out-Null
           $version = (Get-Content -Raw -LiteralPath 'package.json' | ConvertFrom-Json).version
-          python scripts/measure-native-startup.py --releases "$env:RUNNER_TEMP/mineradio-startup" --baseline 2.8.2 --candidate $version --candidate-executable dist/win-unpacked/Mineradio-oirge.exe --output artifacts/ui-language/native-startup
+          $baselineVersion = '2.8.2'
+          $baselineExecutable = @()
+          if (Test-Path -LiteralPath 'startup-baseline/package.json') {
+            $baselineVersion = (Get-Content -Raw -LiteralPath 'startup-baseline/package.json' | ConvertFrom-Json).version
+            $baselineExecutable = @('--baseline-executable', 'startup-baseline/dist/win-unpacked/Mineradio-oirge.exe')
+          }
+          python scripts/measure-native-startup.py --releases $workspace --baseline $baselineVersion @baselineExecutable --candidate $version --candidate-executable dist/win-unpacked/Mineradio-oirge.exe --remembered-interfaces --output artifacts/ui-language/native-startup
       - uses: actions/upload-artifact@v4
         if: always()
         with:

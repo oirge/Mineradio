@@ -160,15 +160,43 @@ def launch(playwright, executable, version, profile, app_port, log_file):
 def read_startup(page, epoch):
     marks = page.wait_for_function("""() => {
       const home = performance.getEntriesByName('mineradio:home-revealed', 'mark')[0];
+      const script = performance.getEntriesByName('mineradio:script-start', 'mark')[0];
       const paint = performance.getEntriesByName('first-contentful-paint', 'paint')[0];
       return home && paint && window.desktopWindow && document.querySelector('#play-btn') && {
-        navigation: performance.timeOrigin, home: home.startTime, paint: paint.startTime
+        navigation: performance.timeOrigin, home: home.startTime, paint: paint.startTime,
+        script: script?.startTime ?? null
       };
     }""").json_value()
     navigation = marks['navigation'] - epoch
-    return {'navigationMs': round(navigation, 1), 'homeInitializedMs': round(navigation + marks['home'], 1),
-            'firstContentfulPaintMs': round(navigation + marks['paint'], 1),
-            'homeReadyMs': round(navigation + max(marks['home'], marks['paint']), 1)}
+    timings = {'navigationMs': round(navigation, 1), 'homeInitializedMs': round(navigation + marks['home'], 1),
+               'firstContentfulPaintMs': round(navigation + marks['paint'], 1),
+               'homeReadyMs': round(navigation + max(marks['home'], marks['paint']), 1)}
+    if marks['script'] is not None:
+        timings['hostScriptStartedMs'] = round(navigation + marks['script'], 1)
+    return timings
+
+
+def seed_interface(page, key, value):
+    page.evaluate("""async ([key, value]) => {
+      localStorage.setItem(key, value);
+      const saved = await desktopWindow.backupUiState({ [key]: value, 'mineradio-visual-guide-seen-v2': '1' });
+      if (!saved?.ok) throw new Error('Unable to seed startup preference');
+    }""", [key, value])
+
+
+def observe_folia(page, epoch):
+    page.wait_for_function("document.getElementById('folia-interface')?.classList.contains('folia-ready')")
+    frame = page.frame(url=lambda url: '/vendor/folia/' in url)
+    if frame is None:
+        raise RuntimeError('Remembered Folia frame did not mount')
+    observed = frame.wait_for_function("""() =>
+      document.querySelector('[data-testid="local-player"][data-active="true"]') &&
+      document.querySelector('#root .local-welcome button') &&
+      performance.timeOrigin + performance.now()
+    """).json_value()
+    if frame.get_by_test_id('local-error').count():
+        raise RuntimeError('Folia showed an error during startup')
+    return round(observed - epoch, 1)
 
 
 def seed_library(page, folder, songs):
@@ -208,7 +236,7 @@ def playback_probe(page, selector, event, action):
 def summarize(samples):
     metrics = {}
     for key in samples[0].keys() - {'sample'}:
-        values = [sample[key] for sample in samples]
+        values = [sample[key] for sample in samples if key in sample]
         metrics[key] = {'median': round(statistics.median(values), 1), 'min': min(values), 'max': max(values)}
     return metrics
 
@@ -219,7 +247,9 @@ def main():
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--baseline', default='2.7.9')
     parser.add_argument('--candidate', default='2.8.0')
+    parser.add_argument('--baseline-executable', type=Path)
     parser.add_argument('--candidate-executable', type=Path)
+    parser.add_argument('--remembered-interfaces', action='store_true')
     parser.add_argument('--songs', type=int, default=5000)
     parser.add_argument('--repeats', type=int, default=6)
     args = parser.parse_args()
@@ -232,7 +262,7 @@ def main():
         parser.error('Use three-part release versions')
     if args.baseline == args.candidate and not args.candidate_executable:
         parser.error('Specify --candidate-executable to compare a build with its matching release version')
-    baseline = args.releases / args.baseline / 'Mineradio-oirge.exe'
+    baseline = args.baseline_executable or args.releases / args.baseline / 'Mineradio-oirge.exe'
     candidate = args.candidate_executable or args.releases / args.candidate / 'Mineradio-oirge.exe'
     labels = (args.baseline, 'candidate' if args.baseline == args.candidate else args.candidate)
     release_versions = dict(zip(labels, versions))
@@ -242,20 +272,33 @@ def main():
     unique = uuid4().hex[:12]
     profiles = {label: f'bench-{unique}-{label.replace(".", "")}' for label in labels}
     app_ports = {label: loopback_port() for label in labels}
+    remembered = {
+        'rememberedDiy': ('mineradio-diy-player-mode-v1', '1'),
+        'rememberedFolia': ('mineradio-player-interface-v1', 'folia'),
+    } if args.remembered_interfaces else {}
+    scenarios = ('freshEmpty', 'savedLibrary', *remembered)
     report = {'songs': args.songs, 'repeats': args.repeats, 'clock': 'ms', 'platform': os.environ.get('ImageOS'),
               'imageVersion': os.environ.get('ImageVersion'), 'versions': release_versions,
               'passed': False, 'errors': [], 'samples': {
-        label: {'freshEmpty': [], 'savedLibrary': []} for label in labels}}
+        label: {scenario: [] for scenario in scenarios} for label in labels}}
     try:
         with sync_playwright() as playwright:
             for label in labels:
                 with launch(playwright, releases[label], release_versions[label], profiles[label], app_ports[label],
                             args.output / f'{label}-seed.log') as (page, _, _):
                     seed_library(page, folder, args.songs)
+                for scenario, (key, value) in remembered.items():
+                    with launch(playwright, releases[label], release_versions[label], f'{profiles[label]}-{scenario}',
+                                app_ports[label], args.output / f'{label}-{scenario}-seed.log') as (page, _, _):
+                        seed_interface(page, key, value)
             for sample in range(args.repeats):
                 for label in labels if sample % 2 == 0 else reversed(labels):
-                    for scenario in ('freshEmpty', 'savedLibrary'):
-                        profile = f'{profiles[label]}-empty-{sample}' if scenario == 'freshEmpty' else profiles[label]
+                    for scenario in scenarios:
+                        profile = profiles[label]
+                        if scenario == 'freshEmpty':
+                            profile += f'-empty-{sample}'
+                        elif scenario in remembered:
+                            profile += f'-{scenario}'
                         with launch(playwright, releases[label], release_versions[label], profile, app_ports[label],
                                     args.output / f'{label}-{scenario}-{sample + 1}.log') as (page, metrics, epoch):
                             if scenario == 'freshEmpty':
@@ -264,7 +307,7 @@ def main():
                                 file_input = page.locator('#file-input')
                                 metrics['importToPlayingMs'] = playback_probe(
                                     page, '#file-input', 'change', lambda: file_input.set_input_files(audio))
-                            else:
+                            elif scenario == 'savedLibrary':
                                 observed = page.wait_for_function("""count => localLibraryRestoreStarted && localLibraryReady &&
                                     localLibrarySongs.length === count && playQueue.length === count && performance.timeOrigin + performance.now()
                                 """, arg=args.songs).json_value()
@@ -273,6 +316,10 @@ def main():
                                     raise RuntimeError('Audio started without a manual click')
                                 metrics['clickToPlayingMs'] = playback_probe(
                                     page, '#play-btn', 'click', page.locator('#play-btn').click)
+                            elif scenario == 'rememberedFolia':
+                                metrics['foliaObservedReadyMs'] = observe_folia(page, epoch)
+                            elif not page.evaluate("document.body.classList.contains('diy-mode')"):
+                                raise RuntimeError('Saved DIY preference was not restored')
                             metrics['sample'] = sample + 1
                         report['samples'][label][scenario].append(metrics)
                         print(label, scenario, json.dumps(metrics), flush=True)
