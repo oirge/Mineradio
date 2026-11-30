@@ -217,7 +217,10 @@ export const buildPositionedEntries = (
 
     const anchorIndex = Math.max(0, measuredEntries.findIndex(entry => entry.offset === 0));
     const focusCenterY = railHeight * 0.46;
-    measuredEntries[anchorIndex].y = focusCenterY - measuredEntries[anchorIndex].scaledHeight / 2;
+    const anchor = measuredEntries[anchorIndex];
+    const centeredTextY = focusCenterY - anchor.layout.textHeightPx * anchor.tone.scale / 2;
+    // Keep the original word sweep anchored when a subtitle arrives, unless the block would overflow.
+    anchor.y = Math.min(centeredTextY, Math.max(0, railHeight - anchor.scaledHeight));
 
     for (let index = anchorIndex + 1; index < measuredEntries.length; index += 1) {
         const previous = measuredEntries[index - 1];

@@ -28,17 +28,22 @@ const ACTIVE_VARIANTS: Record<string, Pick<Line, 'romanization' | 'translation'>
 
 const MODES: SubtitleContentMode[] = ['translation', 'romanization', 'both', 'none'];
 
+const ACTIVE_WORDS: Line['words'] = [
+    { startTime: 2, endTime: 3.2, text: 'おはよう' },
+    { startTime: 3.2, endTime: 4, text: 'ございます' },
+];
+
 const buildLines = (variant: string): Line[] => [
     { startTime: 0, endTime: 2, fullText: 'before', words: [] },
-    { startTime: 2, endTime: 4, fullText: 'おはようございます', ...ACTIVE_VARIANTS[variant], words: [] },
+    { startTime: 2, endTime: 4, fullText: 'おはようございます', ...ACTIVE_VARIANTS[variant], words: ACTIVE_WORDS.map(word => ({ ...word })) },
     { startTime: 4, endTime: 6, fullText: 'after', words: [] },
 ];
 
-const MonetSubtitleDualRowProbe: React.FC = () => {
+const MonetSubtitleDualRowProbe: React.FC<{ initialVariant?: string }> = ({ initialVariant = 'both' }) => {
     const [mode, setMode] = React.useState<SubtitleContentMode>('both');
-    const [variant, setVariant] = React.useState<string>('both');
-    // 播放时间固定在当前行内，不推进：这里只看静态布局。
-    const currentTime = React.useMemo(() => motionValue(3), []);
+    const [variant, setVariant] = React.useState(initialVariant);
+    // Keep the clock reproducible while the subtitle data arrives mid-word.
+    const currentTime = React.useMemo(() => motionValue(2.4), []);
     const lines = React.useMemo(() => buildLines(variant), [variant]);
     const entries = React.useMemo(() => buildMonetVisibleLineEntries({
         lines,
@@ -46,10 +51,10 @@ const MonetSubtitleDualRowProbe: React.FC = () => {
         activeLine: lines[1],
         recentCompletedLine: lines[0],
         upcomingLine: lines[2],
-        currentTime: 3,
+        currentTime: currentTime.get(),
         before: 1,
         after: 1,
-    }), [lines]);
+    }), [currentTime, lines]);
 
     return (
         <div className="min-h-screen p-8 text-zinc-200" style={{ background: DEFAULT_THEME.backgroundColor }}>
@@ -76,6 +81,9 @@ const MonetSubtitleDualRowProbe: React.FC = () => {
                         {value}
                     </button>
                 ))}
+                <button type="button" data-probe-advance onClick={() => currentTime.set(2.9)}>
+                    Advance playback
+                </button>
             </div>
             <div className="mt-6 w-full max-w-[780px]">
                 <MonetLyricsRail

@@ -189,6 +189,7 @@ export const MonetRailLine: React.FC<{
                             paddingBottom: track.paddingBottomPx,
                             boxSizing: 'border-box',
                             color: colorWithAlpha(theme.primaryColor, trackIndex > 0 ? 0.68 * SECONDARY_TRACK_OPACITY : 0.68),
+                            textShadow: 'none',
                             textAlign: flushRight ? 'right' : 'left',
                             fontFamily: translationFontStack,
                             fontSize: track.fontPx,

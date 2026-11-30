@@ -6,7 +6,7 @@ import { createLatticeRaster } from './latticeLyricRaster';
 import { layoutLatticeLine, resolveLatticeTypography, resolveLatticeLongLineOffset } from './latticeLyricLayout';
 import { createLatticeLineView, type LatticeLineView } from './latticeLyricScene';
 import { createLatticeEdgeFilter } from './latticeLyricFilters';
-import { createLatticeTimeline, stepLatticeSpring } from './latticeLyricTimeline';
+import { createLatticeTimeline, hasSameLatticeLyricSource, stepLatticeSpring } from './latticeLyricTimeline';
 import { createLatticeLyricFrameLoop } from './latticeLyricFrameLoop';
 import type { LatticeLyricInput, LatticeLyricRuntime } from './types';
 import { resolveSingleTrackSubtitleMode } from '../../../../utils/lyrics/alternateText';
@@ -72,8 +72,17 @@ function attachRuntime(pixi: typeof import('pixi.js'), app: import('pixi.js').Ap
     host.appendChild(app.canvas); app.canvas.setAttribute('aria-hidden', 'true');
     let timeline = createLatticeTimeline(input.lines), lastTime = input.currentTime.get();
     let lastEntries: MonetVisibleLineEntry[] | null = null;
+    let viewRefresh: 'subtitle-text' | 'subtitle-style' | null = null;
     const tracks = new Map<string, Track>();
-    const clear = () => { tracks.forEach(track => track.view.destroy()); tracks.clear(); lastEntries = null; };
+    const clear = () => { tracks.forEach(track => track.view.destroy()); tracks.clear(); lastEntries = null; viewRefresh = null; };
+    // Lattice draws the translation row inside its own lyric scene, not the shared bottom subtitle, so it
+    // cannot stack two rows yet: the 'both' option falls back to translation only (phase 2 will add a track).
+    const isRomanizationMode = () => resolveSingleTrackSubtitleMode(input.subtitleContentMode ?? 'translation') === 'romanization';
+    const createView = (entry: MonetVisibleLineEntry) => {
+        const layout = layoutLatticeLine(entry.line, typography, Math.max(1, width - typography.padding * 2), raster.measure,
+            isRomanizationMode());
+        return createLatticeLineView(pixi, raster, stage, entry, layout, typography, input, resolution);
+    };
     const refreshEntries = (entries: MonetVisibleLineEntry[]) => {
         for (const track of tracks.values()) {
             track.leaving = true; track.fromAlpha = track.alpha; track.fromBlur = track.blur; track.elapsed = 0;
@@ -81,11 +90,7 @@ function attachRuntime(pixi: typeof import('pixi.js'), app: import('pixi.js').Ap
         for (const entry of entries) {
             let track = tracks.get(entry.key);
             if (!track) {
-                // Lattice draws the translation row inside its own lyric scene, not the shared bottom subtitle, so it
-                // cannot stack two rows yet: the 'both' option falls back to translation only (phase 2 will add a track).
-                const layout = layoutLatticeLine(entry.line, typography, Math.max(1, width - typography.padding * 2), raster.measure,
-                    resolveSingleTrackSubtitleMode(input.subtitleContentMode ?? 'translation') === 'romanization');
-                const view = createLatticeLineView(pixi, raster, stage, entry, layout, typography, input, resolution);
+                const view = createView(entry);
                 track = { view, y: height * 0.46 + (entry.offset >= 0 ? 34 : -34), vy: 0, scale: 0.7, vs: 0,
                     alpha: 0, blur: 5, fromAlpha: 0, fromBlur: 5, elapsed: 0, status: entry.status, offset: entry.offset, leaving: false };
                 tracks.set(entry.key, track);
@@ -102,7 +107,26 @@ function attachRuntime(pixi: typeof import('pixi.js'), app: import('pixi.js').Ap
             if (time < lastTime || Math.abs(time - lastTime) > 0.75) clear();
             lastTime = time;
             const entries = timeline(time);
-            if (entries !== lastEntries) { refreshEntries(entries); lastEntries = entries; }
+            const refresh = viewRefresh;
+            viewRefresh = null;
+            if (refresh) {
+                const subtitle = isRomanizationMode() ? 'romanization' : 'translation';
+                for (const track of tracks.values()) {
+                    const entry = track.view.entry, line = input.lines[entry.index];
+                    if (refresh === 'subtitle-text' && (!typography.showTranslation || entry.line[subtitle] === line[subtitle])) continue;
+                    track.view.destroy();
+                    track.view = createView({ ...entry, line });
+                }
+            }
+            if (entries !== lastEntries) {
+                // A subtitle refresh can replace the timeline array without crossing a musical boundary.
+                const sameWindow = refresh && lastEntries && entries.length === lastEntries.length && lastEntries.every((previous, index) => {
+                    const entry = entries[index];
+                    return entry.key === previous.key && entry.offset === previous.offset && entry.status === previous.status;
+                });
+                if (!sameWindow) refreshEntries(entries);
+                lastEntries = entries;
+            }
             const anchor = entries.find(e => e.offset === 0);
             const anchorTrack = anchor ? tracks.get(anchor.key) : undefined;
             const room = Math.max(typography.lineHeight, height - typography.padding * 2);
@@ -152,14 +176,21 @@ function attachRuntime(pixi: typeof import('pixi.js'), app: import('pixi.js').Ap
         setErrorHandler(handler) { reportError = handler; },
         update(next) {
             if (destroyed) return;
-            const rebuild = next.songKey !== input.songKey || next.lines !== input.lines || next.theme !== input.theme
-                || next.subtitleTheme !== input.subtitleTheme || next.fontsEpoch !== input.fontsEpoch
-                || next.keywordColoringEnabled !== input.keywordColoringEnabled || next.showSubtitleTranslation !== input.showSubtitleTranslation
+            const linesChanged = next.lines !== input.lines;
+            const rebuild = next.songKey !== input.songKey || next.theme !== input.theme || next.fontsEpoch !== input.fontsEpoch
+                || next.keywordColoringEnabled !== input.keywordColoringEnabled
+                || (linesChanged && !hasSameLatticeLyricSource(input.lines, next.lines));
+            const subtitleStyleChanged = next.subtitleTheme !== input.subtitleTheme
+                || next.showSubtitleTranslation !== input.showSubtitleTranslation
                 || next.hideTranslationSubtitle !== input.hideTranslationSubtitle || next.subtitleContentMode !== input.subtitleContentMode;
             if (next.currentTime !== input.currentTime) { unsubscribe(); unsubscribe = next.currentTime.on('change', loop.wake); }
             if (next.fontsEpoch !== input.fontsEpoch) { clearMonetMeasurementCaches(); raster.clearMeasureCache(); }
             input = next;
-            if (rebuild) { clear(); timeline = createLatticeTimeline(input.lines); typography = resolveLatticeTypography(input, width, height, raster.measure); }
+            if (rebuild || linesChanged) timeline = createLatticeTimeline(input.lines);
+            if (rebuild || subtitleStyleChanged) typography = resolveLatticeTypography(input, width, height, raster.measure);
+            if (rebuild) clear();
+            else if (subtitleStyleChanged) viewRefresh = 'subtitle-style';
+            else if (linesChanged) viewRefresh ??= 'subtitle-text';
             loop.wake();
         },
         resize(w, h, devicePixelRatio) {

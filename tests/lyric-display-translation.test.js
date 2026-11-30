@@ -96,13 +96,6 @@ test('context 行透明度：cinema 比其他模式更实（上游 near/far 差�
   assert.ok(api.lyricContextLineAlphaForDelta(1, 'triple') > api.lyricContextLineAlphaForDelta(2, 'triple'));
 });
 
-// ---------- 3. 解析层：双语 LRC 拆 translation ----------
-test('解析层：双语同时间行写入 line.translation 且保持 text 合并不变', () => {
-  const chunk = slice(appJs, 'var bucketTranslation = bucket.texts.length > 1', 'if (line.text && !isNoLyricText(line.text)) lines.push(line);');
-  assert.match(chunk, /bucketTranslation !== String\(bucket\.texts\[0\] \|\| ''\)\.trim\(\)\) line\.translation = bucketTranslation;/);
-  assert.ok(/var text = bucket\.texts\.join\('\\n'\);/.test(appJs));
-});
-
 // ---------- 4. LLM 翻译服务 ----------
 test('翻译服务：用户配置代理/调度门控/批处理/缓存齐全', () => {
   assert.doesNotMatch(serverJs, /const LYRIC_TRANSLATE_(?:ENDPOINT|API_KEY|MODEL) =/);
@@ -121,6 +114,100 @@ test('翻译服务：用户配置代理/调度门控/批处理/缓存齐全', ()
 });
 
 // ---------- 5. 渲染行池 ----------
+test('single stage attaches late translation without touching the original timing mesh', () => {
+  function group() {
+    return {
+      userData: {},
+      position: { set() {} },
+      children: [],
+      add(child) { child.parent = this; this.children.push(child); },
+    };
+  }
+  const line = {
+    text: 'Sing\nalong',
+    t: 5,
+    charCount: 10,
+    words: [{ t: 5, d: 1, c0: 0, c1: 4 }, { t: 6, d: 1, c0: 5, c1: 10 }],
+  };
+  const built = [];
+  const disposed = [];
+  const scope = {
+    THREE: {
+      Group: group,
+      Mesh: function (_, material) { Object.assign(this, group(), { material }); },
+      MeshBasicMaterial: function (opts) { Object.assign(this, opts); },
+      PlaneGeometry: function () {},
+    },
+    fx: { lyricDisplayMode: 'single', lyricTranslationMode: 'on' },
+    stageLyrics: { group: group(), currentIdx: 0, current: null, palette: {} },
+    lyricsLines: [line],
+    lyricRowTranslationRevision: 0,
+    normalizeLyricDisplayMode: mode => mode,
+    normalizeLyricTranslationMode: mode => mode,
+    lyricTranslationModeActive: () => scope.fx.lyricTranslationMode === 'on',
+    clampRange: (value, min, max) => Math.max(min, Math.min(max, value)),
+    lyricLineHeightFactor: () => 1,
+    createLyricsParticles() {},
+    buildLyricMesh(text, { rowMode }) {
+      const mesh = group();
+      mesh.userData.lyric = { rowMode, textWorldH: 0.38, textMat: { uniforms: { uProgress: { value: 0 } } } };
+      built.push(text);
+      return mesh;
+    },
+    makeLyricMask: text => ({
+      texture: { text }, width: 2048, height: 384, textWidth: text.length * 20, textHeight: 128,
+    }),
+    makeLyricReadabilityTexture() {},
+    lyricThreeColor() {},
+    disposeLyricMesh(mesh) {
+      if (!mesh) return;
+      disposed.push(mesh);
+      mesh.parent.children.splice(mesh.parent.children.indexOf(mesh), 1);
+    },
+    cancelLyricLlmTranslation() {},
+    updateLyricTranslationModeControls() {},
+    scheduleLyricLlmTranslation() {},
+    saveLyricLayout() {},
+    setLyricTranslateChip() {},
+    showToast() {},
+  };
+  vm.runInNewContext([
+    slice(appJs, 'function updateLyricMeshProgress(', 'function refreshCurrentLyricStyle('),
+    slice(appJs, 'var LYRIC_ROW_LOCK_FONT =', 'function updateStageLyricRows('),
+    slice(appJs, 'var lyricWordProgressCursor =', 'function findStageLyricIndex('),
+    slice(appJs, 'function setLyricTranslationMode(', 'function updateCustomLyricControls('),
+  ].join('\n'), scope);
+
+  scope.showStageLine(scope.stageLyricPrimaryText(line));
+  assert.deepEqual(built, ['Sing along']);
+  const original = scope.stageLyrics.current;
+  const progress = original.userData.lyric.textMat.uniforms.uProgress;
+  scope.updateLyricMeshProgress(original, scope.getLyricLineProgress(line, null, 5.47));
+  assert.equal(progress.value, 0.2);
+
+  line.translation = 'A translated subtitle substantially wider than its source';
+  line.translationSource = 'llm';
+  scope.bumpStageLyricRows();
+  const [subtitle] = original.children;
+  assert.equal(subtitle.userData.row.textMat.map.text, line.translation);
+  assert.equal(subtitle.userData.row.textMat.uniforms, undefined);
+  assert.ok(subtitle.position.y < 0);
+  assert.equal(scope.stageLyricPrimaryText(line), 'Sing along');
+  assert.equal(scope.stageLyricPrimaryText({ text: 'Sing\nTranslation', translation: 'Translation' }), 'Sing');
+  assert.equal(progress.value, 0.2);
+  scope.updateLyricMeshProgress(original, scope.getLyricLineProgress(line, null, 6.47));
+  assert.equal(progress.value, 0.75);
+
+  scope.setLyricTranslationMode('off');
+  assert.equal(original.children.length, 0);
+  assert.deepEqual(disposed, [subtitle]);
+  scope.setLyricTranslationMode('on');
+  assert.equal(original.children.length, 1);
+  assert.equal(scope.stageLyrics.current, original);
+  assert.deepEqual(built, ['Sing along']);
+  assert.equal(progress.value, 0.75);
+});
+
 test('渲染层：行池管理/轨道滚动/译文门控/接线齐全', () => {
   assert.match(appJs, /function buildLyricRowMesh\(text, opts\) \{/);
   assert.match(appJs, /function updateStageLyricRows\(activeIdx\) \{/);

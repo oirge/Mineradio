@@ -61,7 +61,7 @@ function testEnhancedLrcWordTiming() {
   assert.ok(lines.every(line => !/[<>]/.test(line.text)), '尖括号时间标签不得进入显示正文');
 }
 
-/** @returns {void} 验证普通 LRC、双语合并和多行时间戳语义保持不变。 */
+/** @returns {void} 验证普通 LRC 行保持原样，双语行保留独立的译文。 */
 function testPlainAndBilingualLrcCompatibility() {
   const parser = createLyricParser();
   const plain = parser.parseLyricText('[00:01.00]普通歌词\n[00:02.00]下一行');
@@ -72,7 +72,9 @@ function testPlainAndBilingualLrcCompatibility() {
 
   const bilingual = parser.parseLyricText('[00:01.00]中文\n[00:01.00]English');
   assert.equal(bilingual.length, 1);
-  assert.equal(bilingual[0].text, '中文\nEnglish');
+  assert.equal(bilingual[0].text, '中文');
+  assert.equal(bilingual[0].translation, 'English');
+  assert.equal(bilingual[0].charCount, 2);
   assert.equal(bilingual[0].source, 'lrc-bilingual');
   assert.equal(bilingual[0].words, undefined);
 
@@ -84,4 +86,25 @@ function testPlainAndBilingualLrcCompatibility() {
 }
 
 test('Enhanced LRC 转换为干净正文和逐字时间轴', testEnhancedLrcWordTiming);
-test('普通 LRC、双语和多行时间戳保持兼容', testPlainAndBilingualLrcCompatibility);
+test('普通 LRC 保留时间戳并将双语歌词拆成原文和译文', testPlainAndBilingualLrcCompatibility);
+
+test('same-time translation does not alter the original Enhanced LRC timeline', () => {
+  const parser = createLyricParser();
+  const original = '[00:01.00][00:03.00]<00:01.00>Light <00:01.32>up<00:01.80>';
+  const expected = parser.parseLyricText(original);
+  const translated = parser.parseLyricText(original
+    + '\n[00:01.00]A much longer translation of the first line'
+    + '\n[00:03.00]<00:03.00>Translation <00:03.15>with timing of its own');
+
+  assert.deepEqual(Array.from(translated, ({ translation, ...line }) => line), Array.from(expected, line => ({ ...line })));
+  assert.equal(translated[0].translation, 'A much longer translation of the first line');
+  assert.equal(translated[1].translation, 'Translation with timing of its own');
+  assert.ok(parser.lyricLinesHaveWordTiming(translated));
+});
+
+test('timing on the translation alone is not applied to a plain original', () => {
+  const line = createLyricParser().parseLyricText('[00:01.00]Original line\n[00:01.00]<00:01.00>Timed <00:01.30>translation')[0];
+  assert.equal(line.text, 'Original line');
+  assert.equal(line.translation, 'Timed translation');
+  assert.equal(line.words, undefined);
+});

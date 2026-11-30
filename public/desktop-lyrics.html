@@ -83,7 +83,8 @@
     .line{
       position:relative;
       z-index:2;
-      display:inline-block;
+      display:inline-grid;
+      justify-items:var(--lyric-align);
       max-width:none;
       color:#fff;
       font-family:var(--lyric-font);
@@ -97,6 +98,14 @@
       text-overflow:clip;
       padding:.20em .12em .34em;
       margin:-.20em -.12em -.34em;
+      filter:none;
+      opacity:0;
+      transform:translate3d(0,0,0);
+      transform-origin:center;
+      backface-visibility:hidden;
+      will-change:opacity,filter,transform;
+    }
+    .lyric-original{
       background:linear-gradient(90deg,var(--lyric-primary),var(--lyric-primary));
       -webkit-background-clip:text;
       background-clip:text;
@@ -104,14 +113,23 @@
       -webkit-text-stroke:.18px rgba(255,255,255,.72);
       paint-order:stroke fill;
       text-shadow:0 0 1px rgba(255,255,255,.34),0 0 calc(6px + var(--lyric-css-beat-glow)) var(--lyric-shadow-soft),0 0 calc(14px + var(--lyric-css-beat-glow)) var(--lyric-shadow-glow);
-      filter:none;
-      opacity:0;
-      transform:translate3d(0,0,0);
-      transform-origin:center;
-      backface-visibility:hidden;
-      will-change:opacity,filter,transform,background;
+      will-change:background;
     }
-    body.highlight .line,body.flowing .line{
+    .lyric-translation{
+      display:-webkit-box;
+      -webkit-box-orient:vertical;
+      -webkit-line-clamp:var(--lyric-subtitle-lines,2);
+      max-width:var(--lyric-subtitle-width);
+      font-size:var(--lyric-subtitle-size,var(--lyric-size));
+      overflow:hidden;
+      overflow-wrap:anywhere;
+      color:var(--lyric-primary);
+      -webkit-text-stroke:.18px rgba(255,255,255,.72);
+      paint-order:stroke fill;
+      text-shadow:0 0 1px rgba(255,255,255,.34),0 0 6px var(--lyric-shadow-soft),0 0 14px var(--lyric-shadow-glow);
+    }
+    .lyric-translation[hidden]{display:none}
+    body.highlight .lyric-original,body.flowing .lyric-original{
       background:linear-gradient(90deg,
         var(--lyric-highlight) 0%,
         var(--lyric-highlight) max(0%,calc(var(--lyric-progress) - var(--lyric-feather))),
@@ -280,7 +298,12 @@
   <canvas id="fx"></canvas>
   <div class="wrap">
     <div id="stage" class="stage">
-      <div id="lyricViewport" class="lyric-viewport"><div id="lyricScroller" class="lyric-scroll"><div id="line" class="line" data-text="Mineradio">Mineradio</div></div></div>
+      <div id="lyricViewport" class="lyric-viewport">
+        <div id="line" class="line" data-text="Mineradio">
+          <div id="lyricScroller" class="lyric-scroll"><div id="lyricOriginal" class="lyric-original">Mineradio</div></div>
+          <div id="lyricTranslation" class="lyric-translation" hidden></div>
+        </div>
+      </div>
       <div id="lockHint" class="lock-hint"><span class="lock-icon"></span><span id="lockText">&#20013;&#38190;&#35299;&#38145;</span><span class="lyrics-setting lyrics-size-setting" aria-label="桌面歌词字号"><span class="lyrics-setting-mark" aria-hidden="true">A</span><span class="lyrics-setting-label">字号</span><button id="sizeDownBtn" class="lyrics-tool-btn lyrics-adjust-btn lyrics-size-step" type="button" aria-label="Shrink desktop lyrics" title="缩小桌面歌词">&#8722;</button><span id="sizeValue" class="lyrics-size-value" aria-live="polite">100%</span><button id="sizeUpBtn" class="lyrics-tool-btn lyrics-adjust-btn lyrics-size-step plus" type="button" aria-label="Enlarge desktop lyrics" title="放大桌面歌词">+</button></span><span class="lyrics-setting lyrics-glow-setting" aria-label="歌词光效"><span class="lyrics-setting-mark" aria-hidden="true">&#10022;</span><span class="lyrics-setting-label">光效</span><button id="glowDownBtn" class="lyrics-tool-btn lyrics-adjust-btn lyrics-glow-step" type="button" aria-label="Reduce lyric glow" title="减弱歌词光效">&#8722;</button><span id="glowValue" class="lyrics-glow-value" aria-live="polite">35%</span><button id="glowUpBtn" class="lyrics-tool-btn lyrics-adjust-btn lyrics-glow-step plus" type="button" aria-label="Increase lyric glow" title="增强歌词光效">+</button></span><button id="previousTrackBtn" class="lyrics-tool-btn lyrics-playback-btn" type="button" aria-label="上一首" title="上一首"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg></button><button id="playPauseBtn" class="lyrics-tool-btn lyrics-playback-btn play-toggle" type="button" aria-label="播放" title="播放"><svg class="play-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg><svg class="pause-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 4h4v16H6zm8 0h4v16h-4z"/></svg></button><button id="nextTrackBtn" class="lyrics-tool-btn lyrics-playback-btn" type="button" aria-label="下一首" title="下一首"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M14.5 12 6 18V6zM16 6v12h2V6z"/></svg></button><button id="lockToggleBtn" class="lyrics-tool-btn lyrics-lock-toggle" type="button" aria-label="Toggle desktop lyrics lock">&#35299;&#38145;</button><button id="stableToggleBtn" class="lyrics-tool-btn lyrics-stable-toggle" type="button" aria-label="Toggle fixed desktop lyric position" aria-pressed="false">固定</button><button id="translateToggleBtn" class="lyrics-tool-btn lyrics-translate-toggle" type="button" aria-label="Toggle desktop lyric translation" aria-pressed="false" title="打开翻译">翻译</button><button id="closeLyricsBtn" class="lyrics-tool-btn lyrics-close" type="button" aria-label="关闭桌面歌词" title="关闭桌面歌词">×</button></div>
     </div>
   </div>
@@ -292,6 +315,8 @@
     var lyricViewport = document.getElementById('lyricViewport');
     var lyricScroller = document.getElementById('lyricScroller');
     var line = document.getElementById('line');
+    var lyricOriginal = document.getElementById('lyricOriginal');
+    var lyricTranslation = document.getElementById('lyricTranslation');
     var lockHint = document.getElementById('lockHint');
     var lockText = document.getElementById('lockText');
     var sizeDownBtn = document.getElementById('sizeDownBtn');
@@ -309,6 +334,9 @@
     var closeLyricsBtn = document.getElementById('closeLyricsBtn');
     var dpr = 1;
     var lastText = '';
+    var lastTranslationText = '';
+    var normalizedTranslationSource = '';
+    var normalizedTranslationText = '';
     var progressText = '';
     var displayedProgress = 0;
     var baseFontSize = 58;
@@ -741,7 +769,7 @@
     function measureLineWidth(fontSize) {
       ctx.save();
       ctx.font = state.fontWeight + ' ' + fontSize + 'px ' + state.fontFamily;
-      var rows = String(line.textContent || 'Mineradio').split(/\n/).filter(Boolean);
+      var rows = (lastText || 'Mineradio').split(/\n/).filter(Boolean);
       if (!rows.length) rows = ['Mineradio'];
       var width = 1;
       rows.forEach(function(text){
@@ -752,7 +780,7 @@
       return Math.max(1, width);
     }
     function currentLyricLineCount() {
-      return Math.max(1, String(line.textContent || '').split(/\n/).filter(Boolean).length);
+      return Math.max(1, lastText.split(/\n/).filter(Boolean).length);
     }
     function lyricScrollInitialHoldMs() {
       return Math.round(clamp(state.progressSpan * 130, 140, 520, 320));
@@ -769,7 +797,8 @@
       var readableWidth = clearWidth;
       var maxHeight = Math.max(64, innerHeight - 188);
       var nextLayoutKey = [
-        line.textContent || '',
+        lastText,
+        lastTranslationText,
         baseFontSize,
         state.fontFamily,
         state.fontWeight,
@@ -790,9 +819,10 @@
       fitScaleX = 1;
       var minSize = Math.max(8, Math.min(32, baseFontSize * .55));
       var maxScrollableWidth = readableWidth * 1.76;
+      var rowCount = currentLyricLineCount();
       for (var i = 0; i < 24; i++) {
         var width = measureLineWidth(size);
-        var height = size * state.lineHeight * currentLyricLineCount();
+        var height = size * state.lineHeight * rowCount;
         if ((width <= maxScrollableWidth && height <= maxHeight) || size <= minSize) break;
         size = Math.max(minSize, size - Math.max(1.25, size * .062));
       }
@@ -828,6 +858,15 @@
       setRootVar('--lyric-letter-spacing', (renderedFontSize * state.letterSpacing).toFixed(2) + 'px');
       setRootVar('--lyric-fit-x', fitScaleX.toFixed(4));
       setRootVar('--lyric-mask-edge-width', maskEdgeWidth + 'px');
+      if (lastTranslationText) {
+        // Fit the subtitle within the remaining height without resizing or scrolling the original.
+        setRootVar('--lyric-subtitle-width', readableWidth + 'px');
+        var subtitleHeight = Math.max(24, innerHeight - 78 - lyricOriginal.offsetHeight);
+        var subtitleSize = Math.min(renderedFontSize, Math.floor(subtitleHeight / state.lineHeight));
+        var subtitleRows = Math.max(1, Math.min(2, Math.floor(subtitleHeight / (subtitleSize * state.lineHeight))));
+        setRootVar('--lyric-subtitle-size', subtitleSize + 'px');
+        setRootVar('--lyric-subtitle-lines', String(subtitleRows));
+      }
       var nextScrollX = scrollState.offset.toFixed(2) + 'px';
       if (nextScrollX !== lastScrollX) {
         lastScrollX = nextScrollX;
@@ -874,6 +913,40 @@
       line.classList.remove('in');
       void line.offsetWidth;
       line.classList.add('in');
+    }
+    function syncLyricText() {
+      var text = normalizeDesktopStateText(state.text, state.rows);
+      if (state.translation !== normalizedTranslationSource) {
+        normalizedTranslationSource = state.translation;
+        normalizedTranslationText = String(state.translation || '').replace(/\s+/g, ' ').trim();
+      }
+      var translation = state.showTranslation && normalizedTranslationText !== text ? normalizedTranslationText : '';
+      var lineChanged = text !== lastText;
+      var translationChanged = translation !== lastTranslationText;
+      if (!lineChanged && !translationChanged) return;
+      // A subtitle can arrive mid-line without changing the original's timing or entry animation.
+      if (lineChanged) {
+        lastText = text;
+        progressText = text;
+        displayedProgress = state.progress;
+        scrollState.offset = 0;
+        scrollState.dir = -1;
+        scrollState.holdUntil = performance.now() + lyricScrollInitialHoldMs();
+        scrollState.lastAt = 0;
+        lyricOriginal.textContent = text;
+        line.setAttribute('data-text', text);
+        glyphWidthCache = Object.create(null);
+        glyphWidthCacheKeys.length = 0;
+      }
+      if (translationChanged) {
+        lastTranslationText = translation;
+        lyricTranslation.textContent = translation;
+        lyricTranslation.hidden = !translation;
+      }
+      lastLineRect = null;
+      lastLineRectKey = '';
+      layoutKey = '';
+      if (lineChanged) replayLineAnimation();
     }
     function syncLockClasses() {
       var locked = isLocked();
@@ -930,17 +1003,26 @@
     }
     function lyricInteractionBounds() {
       var viewportRect = lyricViewport.getBoundingClientRect();
-      var textRect = line.getBoundingClientRect();
+      var textRect = lyricOriginal.getBoundingClientRect();
       if (!textRect || textRect.right <= textRect.left || textRect.bottom <= textRect.top) {
-        textRect = lyricScroller.getBoundingClientRect();
+        textRect = line.getBoundingClientRect();
+      }
+      if (lastTranslationText) {
+        var subtitleRect = lyricTranslation.getBoundingClientRect();
+        textRect = {
+          left:Math.min(textRect.left, subtitleRect.left),
+          top:Math.min(textRect.top, subtitleRect.top),
+          right:Math.max(textRect.right, subtitleRect.right),
+          bottom:Math.max(textRect.bottom, subtitleRect.bottom)
+        };
       }
       var left = Math.max(viewportRect.left, textRect.left);
       var top = Math.max(viewportRect.top, textRect.top);
       var right = Math.min(viewportRect.right, textRect.right);
       var bottom = Math.min(viewportRect.bottom, textRect.bottom);
       if (right <= left || bottom <= top) {
-        var fallbackX = clamp(textRect.left + (textRect.width || 0) * .5, viewportRect.left, viewportRect.right, viewportRect.left);
-        var fallbackY = clamp(textRect.top + (textRect.height || 0) * .5, viewportRect.top, viewportRect.bottom, viewportRect.top);
+        var fallbackX = clamp((textRect.left + textRect.right) * .5, viewportRect.left, viewportRect.right, viewportRect.left);
+        var fallbackY = clamp((textRect.top + textRect.bottom) * .5, viewportRect.top, viewportRect.bottom, viewportRect.top);
         left = right = fallbackX;
         top = bottom = fallbackY;
       }
@@ -1098,11 +1180,7 @@
       if (motion.beatGlow != null) state.beatGlow = motion.beatGlow;
       if (motion.beatPulse != null) state.beatPulse = motion.beatPulse;
       if (motion.bass != null) state.bass = motion.bass;
-      var text = normalizeDesktopStateText(state.text, state.rows);
-      // 开启桌面翻译时把译文并到当前行下方一行显示（复用同一渲染/滚动/高亮管线）。
       state.showTranslation = state.showTranslation === true;
-      var trText = state.showTranslation ? String(state.translation || '').replace(/\s+/g, ' ').trim() : '';
-      if (trText && trText !== text) text = text + '\n' + trText;
       baseFontSize = Math.round(58 * clamp(state.size, DESKTOP_LYRICS_SIZE_MIN, DESKTOP_LYRICS_SIZE_MAX, 1));
       state.progress = clamp(state.progress, 0, 1, 0);
       state.progressSpan = clamp(state.progressSpan, .75, 18, 4.8);
@@ -1158,23 +1236,7 @@
         hideInteractionHint();
         setPointerCapture(false);
       }
-      if (text !== lastText) {
-        lastText = text;
-        progressText = text;
-        displayedProgress = state.progress;
-        scrollState.offset = 0;
-        scrollState.dir = -1;
-        scrollState.holdUntil = performance.now() + lyricScrollInitialHoldMs();
-        scrollState.lastAt = 0;
-        line.textContent = text;
-        line.setAttribute('data-text', text);
-        lastLineRect = null;
-        lastLineRectKey = '';
-        glyphWidthCache = Object.create(null);
-        glyphWidthCacheKeys.length = 0;
-        layoutKey = '';
-        replayLineAnimation();
-      }
+      syncLyricText();
       fitLyricText(false);
       if (!!state.enabled !== wasEnabledBeforeApply) scheduleNextDraw(true);
     }
@@ -1355,7 +1417,7 @@
       var target = Math.min(1.50, (0.42 + live.solar * .90 + live.beat * .50) * Math.min(2.8, Math.max(.95, motion.glowDrive * 1.25)));
       live.glow += (target - live.glow) * (target > live.glow ? .11 : .06);
       if (live.glow <= .004) return;
-      var text = line.textContent || 'Mineradio';
+      var text = lastText || 'Mineradio';
       var cx = rect.left + rect.width / 2;
       var cy = rect.top + rect.height / 2;
       var spacing = renderedFontSize * state.letterSpacing;
@@ -1446,7 +1508,7 @@
           positionInteractionHint();
         }
         var rectKey = layoutKey + '|' + lastStageTransform + '|' + lastScrollX;
-        var rect = (lastLineRect && rectKey === lastLineRectKey) ? lastLineRect : (lastLineRectKey = rectKey, lastLineRect = line.getBoundingClientRect());
+        var rect = (lastLineRect && rectKey === lastLineRectKey) ? lastLineRect : (lastLineRectKey = rectKey, lastLineRect = lyricOriginal.getBoundingClientRect());
         if (canvas.width && canvas.height) {
           ctx.clearRect(0, 0, innerWidth, innerHeight);
           if (rect && rect.width > 1 && rect.height > 1) {

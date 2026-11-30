@@ -56,7 +56,8 @@ function client(options = {}) {
     mineradioAuthorizedFetch: (url, opts) => scope.fetch(url, opts),
     lyricTranslationWanted: () => scope.fx.lyricTranslationMode === 'on',
     isNoLyricText: text => text === '暂无歌词',
-    bumpStageLyricRows() {}, stageLyrics: {}, refreshCurrentLyricStyle() {}, showToast() {},
+    bumpStageLyricRows: options.bumpStageLyricRows || (() => {}),
+    stageLyrics: {}, refreshCurrentLyricStyle: options.refreshCurrentLyricStyle || (() => {}), showToast() {},
     lyricsLines: options.lines || [{ text: '微风轻轻吹过' }],
     fetch(url, opts) {
       requests.push({ url, ...opts });
@@ -173,6 +174,23 @@ test('successful completion stays visible for two seconds across empty reschedul
   assert.equal(c.chip.classList.contains('done'), false);
   assert.equal(c.timers.size, 0);
   assert.equal(c.requests.length, 1);
+});
+
+test('publishing a delayed translation invalidates subtitle rows without rebuilding the original line', async () => {
+  const refreshes = [];
+  const c = client({
+    deferred: true,
+    bumpStageLyricRows: () => refreshes.push('subtitle'),
+    refreshCurrentLyricStyle: () => refreshes.push('original'),
+  });
+  c.scope.scheduleLyricLlmTranslation();
+  await c.advance(900);
+  assert.deepEqual(refreshes, []);
+  await c.deliverLateReply();
+  assert.deepEqual(refreshes, ['subtitle']);
+  await c.advance(60);
+  assert.equal(c.label.textContent, '翻译完成 1/1');
+  assert.deepEqual(refreshes, ['subtitle']);
 });
 
 test('failed completion stays visible for ten seconds without a render-triggered request loop', async () => {
