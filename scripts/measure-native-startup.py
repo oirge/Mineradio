@@ -228,31 +228,36 @@ def main():
     if not 1 <= args.songs <= 10000 or not 1 <= args.repeats <= 20:
         parser.error('Use 1–10,000 songs and 1–20 repetitions')
     versions = (args.baseline, args.candidate)
-    if versions[0] == versions[1] or not all(re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', version) for version in versions):
-        parser.error('Use two different three-part release versions')
+    if not all(re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', version) for version in versions):
+        parser.error('Use three-part release versions')
+    if args.baseline == args.candidate and not args.candidate_executable:
+        parser.error('Specify --candidate-executable to compare a build with its matching release version')
     baseline = args.releases / args.baseline / 'Mineradio-oirge.exe'
     candidate = args.candidate_executable or args.releases / args.candidate / 'Mineradio-oirge.exe'
-    releases = {version: executable.resolve(strict=True) for version, executable in zip(versions, (baseline, candidate))}
+    labels = (args.baseline, 'candidate' if args.baseline == args.candidate else args.candidate)
+    release_versions = dict(zip(labels, versions))
+    releases = {label: executable.resolve(strict=True) for label, executable in zip(labels, (baseline, candidate))}
     args.output.mkdir(parents=True, exist_ok=True)
     folder, audio = make_library(args.releases / 'generated-media', args.songs)
     unique = uuid4().hex[:12]
-    profiles = {version: f'bench-{unique}-{version.replace(".", "")}' for version in versions}
-    app_ports = {version: loopback_port() for version in versions}
+    profiles = {label: f'bench-{unique}-{label.replace(".", "")}' for label in labels}
+    app_ports = {label: loopback_port() for label in labels}
     report = {'songs': args.songs, 'repeats': args.repeats, 'clock': 'ms', 'platform': os.environ.get('ImageOS'),
-              'imageVersion': os.environ.get('ImageVersion'), 'passed': False, 'errors': [], 'samples': {
-        version: {'freshEmpty': [], 'savedLibrary': []} for version in versions}}
+              'imageVersion': os.environ.get('ImageVersion'), 'versions': release_versions,
+              'passed': False, 'errors': [], 'samples': {
+        label: {'freshEmpty': [], 'savedLibrary': []} for label in labels}}
     try:
         with sync_playwright() as playwright:
-            for version in versions:
-                with launch(playwright, releases[version], version, profiles[version], app_ports[version],
-                            args.output / f'{version}-seed.log') as (page, _, _):
+            for label in labels:
+                with launch(playwright, releases[label], release_versions[label], profiles[label], app_ports[label],
+                            args.output / f'{label}-seed.log') as (page, _, _):
                     seed_library(page, folder, args.songs)
             for sample in range(args.repeats):
-                for version in versions if sample % 2 == 0 else reversed(versions):
+                for label in labels if sample % 2 == 0 else reversed(labels):
                     for scenario in ('freshEmpty', 'savedLibrary'):
-                        profile = f'{profiles[version]}-empty-{sample}' if scenario == 'freshEmpty' else profiles[version]
-                        with launch(playwright, releases[version], version, profile, app_ports[version],
-                                    args.output / f'{version}-{scenario}-{sample + 1}.log') as (page, metrics, epoch):
+                        profile = f'{profiles[label]}-empty-{sample}' if scenario == 'freshEmpty' else profiles[label]
+                        with launch(playwright, releases[label], release_versions[label], profile, app_ports[label],
+                                    args.output / f'{label}-{scenario}-{sample + 1}.log') as (page, metrics, epoch):
                             if scenario == 'freshEmpty':
                                 if page.evaluate('() => localLibrarySongs.length || savedLocalLibraryFolderPaths().length'):
                                     raise RuntimeError('Empty profile unexpectedly contains local files')
@@ -269,8 +274,8 @@ def main():
                                 metrics['clickToPlayingMs'] = playback_probe(
                                     page, '#play-btn', 'click', page.locator('#play-btn').click)
                             metrics['sample'] = sample + 1
-                        report['samples'][version][scenario].append(metrics)
-                        print(version, scenario, json.dumps(metrics), flush=True)
+                        report['samples'][label][scenario].append(metrics)
+                        print(label, scenario, json.dumps(metrics), flush=True)
         report['passed'] = True
     except Exception as error:
         report['errors'].append(str(error))

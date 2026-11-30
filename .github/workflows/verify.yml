@@ -22,6 +22,7 @@ on:
           - translation
           - layout
           - startup
+          - startup-candidate
           - settings-glass
       ui_diagnostics:
         description: Enable detailed Playwright action logs
@@ -33,7 +34,7 @@ permissions:
 
 jobs:
   native-startup:
-    if: github.event_name == 'workflow_dispatch' && inputs.browser_suite == 'startup'
+    if: github.event_name == 'workflow_dispatch' && (inputs.browser_suite == 'startup' || inputs.browser_suite == 'startup-candidate')
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
@@ -46,30 +47,39 @@ jobs:
           cache: pip
           cache-dependency-path: scripts/requirements-ui.txt
       - run: python -m pip install -r scripts/requirements-ui.txt
+      - uses: actions/setup-node@v5
+        if: inputs.browser_suite == 'startup-candidate'
+        with:
+          node-version: 24.x
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            vendor-src/folia/package-lock.json
+      - name: Build the Windows startup candidate
+        if: inputs.browser_suite == 'startup-candidate'
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          npm ci
+          npm ci --prefix vendor-src/folia --ignore-scripts --no-audit --no-fund
+          npm run build:win:dir
       - name: Download and unpack verified releases without installing
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
+          STARTUP_SUITE: ${{ inputs.browser_suite }}
         run: |
-          $hashes = [ordered]@{
-            '2.8.1' = '5f972cc6d5e97835aed80f93cdeea778f7bc0f8c6baca008593f6df187d584df'
-            '2.8.2' = '66eba625b9f0df2e66249c9c03af0fce1ffa3723ea117cd4df4c32a4642460cd'
+          $hashes = [ordered]@{}
+          if ($env:STARTUP_SUITE -eq 'startup') {
+            $hashes['2.8.0'] = '8d8f4ad44b42fa87c1fdfae088c9ad08669e2d23ed8fc3e07ef025f621f1c734'
           }
+          $hashes['2.8.2'] = '66eba625b9f0df2e66249c9c03af0fce1ffa3723ea117cd4df4c32a4642460cd'
           $seven = Join-Path $env:ProgramFiles '7-Zip\7z.exe'
           foreach ($version in $hashes.Keys) {
             $name = "Mineradio-oirge-$version-Setup.exe"
             $installer = Join-Path $env:RUNNER_TEMP $name
-            if ($version -eq '2.8.1') {
-              # GitHub does not return the draft release from its tag endpoint.
-              $asset = "$env:GITHUB_API_URL/repos/$env:GITHUB_REPOSITORY/releases/assets/798864685"
-              Invoke-WebRequest -Uri $asset -Headers @{
-                Authorization = "Bearer $env:GH_TOKEN"
-                Accept = 'application/octet-stream'
-              } -OutFile $installer
-            } else {
-              gh release download "v$version" --repo "$env:GITHUB_REPOSITORY" --pattern "$name" --dir "$env:RUNNER_TEMP"
-              if ($LASTEXITCODE -ne 0) { throw "Download failed for $version" }
-            }
+            gh release download "v$version" --repo "$env:GITHUB_REPOSITORY" --pattern "$name" --dir "$env:RUNNER_TEMP"
+            if ($LASTEXITCODE -ne 0) { throw "Download failed for $version" }
             if ((Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash -ine $hashes[$version]) {
               throw "Release SHA256 mismatch for $version"
             }
@@ -82,8 +92,15 @@ jobs:
           }
           exit 0
       - name: Measure native startup and playback
+        if: inputs.browser_suite == 'startup'
         shell: pwsh
-        run: python scripts/measure-native-startup.py --releases "$env:RUNNER_TEMP/mineradio-startup" --baseline 2.8.1 --candidate 2.8.2 --output artifacts/ui-language/native-startup
+        run: python scripts/measure-native-startup.py --releases "$env:RUNNER_TEMP/mineradio-startup" --baseline 2.8.0 --candidate 2.8.2 --output artifacts/ui-language/native-startup
+      - name: Measure native startup and playback of the branch build
+        if: inputs.browser_suite == 'startup-candidate'
+        shell: pwsh
+        run: |
+          $version = (Get-Content -Raw -LiteralPath 'package.json' | ConvertFrom-Json).version
+          python scripts/measure-native-startup.py --releases "$env:RUNNER_TEMP/mineradio-startup" --baseline 2.8.2 --candidate $version --candidate-executable dist/win-unpacked/Mineradio-oirge.exe --output artifacts/ui-language/native-startup
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -93,6 +110,7 @@ jobs:
           retention-days: 14
 
   verify:
+    if: github.event_name != 'workflow_dispatch' || inputs.browser_suite != 'startup-candidate'
     runs-on: windows-latest
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
