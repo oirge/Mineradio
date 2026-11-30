@@ -232,7 +232,7 @@ def seed_library(page, folders, songs):
     }""", arg=[paths, songs], polling=250, timeout=60000)
 
 
-def playback_probe(page, selector, event, action):
+def playback_probe(page, selector, event, action, epoch):
     page.evaluate("""([selector, event]) => {
       document.querySelector(selector).addEventListener(event, () => {
         const audio = window.audio;
@@ -245,9 +245,11 @@ def playback_probe(page, selector, event, action):
       const audio = window.audio;
       if (!probe || !audio || audio.paused || audio.error || audio.muted || audio.volume <= 0 || audio.readyState < 2) return false;
       const start = audio === probe.audio && audio.currentSrc === probe.src ? probe.time : 0;
-      return audio.currentTime - start >= 0.025 && performance.now() - probe.at;
+      if (!(audio.currentTime - start >= 0.025)) return false;
+      const now = performance.now();
+      return { afterAction: now - probe.at, observedAt: performance.timeOrigin + now };
     }""").json_value()
-    return round(result, 1)
+    return round(result['afterAction'], 1), round(result['observedAt'] - epoch, 1)
 
 
 def summarize(samples):
@@ -324,8 +326,8 @@ def main():
                                 if page.evaluate('() => localLibrarySongs.length || savedLocalLibraryFolderPaths().length'):
                                     raise RuntimeError('Empty profile unexpectedly contains local files')
                                 file_input = page.locator('#file-input')
-                                metrics['importToPlayingMs'] = playback_probe(
-                                    page, '#file-input', 'change', lambda: file_input.set_input_files(audio))
+                                metrics['importToPlayingMs'], metrics['startupToPlayingMs'] = playback_probe(
+                                    page, '#file-input', 'change', lambda: file_input.set_input_files(audio), epoch)
                             elif scenario in libraries:
                                 observed = page.wait_for_function("""count => localLibraryRestoreStarted && localLibraryReady &&
                                     localLibrarySongs.length === count && playQueue.length === count && performance.timeOrigin + performance.now()
@@ -333,8 +335,8 @@ def main():
                                 metrics['libraryObservedReadyMs'] = round(observed - epoch, 1)
                                 if not page.evaluate('() => !window.audio || audio.paused'):
                                     raise RuntimeError('Audio started without a manual click')
-                                metrics['clickToPlayingMs'] = playback_probe(
-                                    page, '#play-btn', 'click', page.locator('#play-btn').click)
+                                metrics['clickToPlayingMs'], metrics['startupToPlayingMs'] = playback_probe(
+                                    page, '#play-btn', 'click', page.locator('#play-btn').click, epoch)
                             elif scenario == 'rememberedFolia':
                                 metrics['foliaObservedReadyMs'] = observe_folia(page, epoch)
                             elif not page.evaluate("document.body.classList.contains('diy-mode')"):
