@@ -127,7 +127,7 @@ test('SQLite 启动恢复只为后台增量校验计算一次文件快照签名'
 });
 
 test('一万首同根恢复到建库只读取一次数据库和构造一次摘要，不留下文件快照', async () => {
-  const { context: c, counts } = harness({ count: 10000 });
+  const { context: c, counts } = harness({ load: (root) => JSON.stringify(databaseResult(root, 10000)) });
   const loaded = await c.loadSingleLocalLibraryRoot('A', {});
   assert.equal(c.localLibraryDbSnapshotHandoff, null, '快照读取必须消费交接数组');
   const group = { root: 'A', ...loaded };
@@ -179,12 +179,22 @@ test('同根更早的异步读取不能覆盖新索引或重新填回旧快照',
   const pendingOld = c.hydrateLocalLibraryPersistentState('A');
   await Promise.resolve();
   const latest = await c.hydrateLocalLibraryPersistentState('A', { snapshot: false });
-  finishOld(databaseResult('A', 1, 'old'));
+  finishOld(JSON.stringify(databaseResult('A', 1, 'old')));
   assert.equal(await pendingOld, null);
   assert.equal(counts.loads, 2);
   assert.deepEqual(Object.keys(c.localLibraryPersistentMemory['index:A'].data.records), ['new0']);
   assert.equal(c.localLibraryPersistentHydrationOwner, latest.token);
   assert.equal(c.localLibraryDbSnapshotHandoff, null);
+});
+
+test('无法解析 SQLite 快照时继续读取旧索引', async () => {
+  const { context: c, counts } = harness({ load: () => '{' });
+  const receipt = await c.hydrateLocalLibraryPersistentState('A');
+  assert.equal(counts.loads, 1);
+  assert.equal(counts.legacyReads, 1);
+  assert.equal(c.localLibraryDbSnapshotHandoff, null);
+  assert.deepEqual(Object.keys(c.localLibraryPersistentMemory['index:A'].data.records), ['legacy']);
+  assert.equal(receipt.folderPath, 'A');
 });
 
 test('旧壳从 IndexedDB 取得索引后也可一次性交接，不重复读取', async () => {

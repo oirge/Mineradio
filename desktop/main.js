@@ -4976,6 +4976,8 @@ ipcMain.handle('mineradio-local-library-db-status', trustedMainFrameHandler(() =
 ipcMain.handle('mineradio-local-library-db-load', trustedMainFrameHandler((_event, folderPath, options) => {
   if (!folderPath) return { ok: false, error: 'LOCAL_LIBRARY_PATH_EMPTY' };
   const result = loadLocalLibraryStoreRoot(folderPath, options || {});
+  // A string crosses Electron IPC and contextBridge without copying each file and index object.
+  if (result && result.ok && options && options.format === 'json') return JSON.stringify(result);
   return result || { ok: false, error: 'LOCAL_LIBRARY_DB_UNAVAILABLE' };
 }));
 

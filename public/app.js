@@ -9287,9 +9287,18 @@ async function hydrateLocalLibraryPersistentState(folderPath, opts) {
   localLibraryDbSnapshotHandoff = null;
   resetLocalLibraryDbIndexDigests(generation);
   if (await probeLocalLibraryDb()) {
-    var loaded = await callLocalLibraryDb('loadLocalLibraryDb', folderPath, { index: true });
-    if (loaded && loaded.ok && hydrationToken === localLibraryPersistentHydrationSerial
-        && generation === localLibraryPersistentGeneration && folderPath === localLibraryPersistentFolderPath) {
+    var loaded = await callLocalLibraryDb('loadLocalLibraryDb', folderPath, { index: true, format: 'json' });
+    if (hydrationToken !== localLibraryPersistentHydrationSerial || generation !== localLibraryPersistentGeneration
+        || folderPath !== localLibraryPersistentFolderPath) return null;
+    if (typeof loaded === 'string') {
+      try {
+        loaded = JSON.parse(loaded);
+      } catch (e) {
+        console.warn('[LocalLibraryDbRestore]', e);
+        loaded = null;
+      }
+    }
+    if (loaded && loaded.ok) {
       var records = loaded.index && loaded.index.records ? loaded.index.records : null;
       var indexKeys = records ? Object.keys(records) : [];
       if (opts.snapshot !== false && Array.isArray(loaded.files) && loaded.files.length) {
