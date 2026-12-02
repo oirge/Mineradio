@@ -4,13 +4,17 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v2.8.6)'
+        description: 'Release tag (e.g. v2.8.7)'
         required: true
-        default: 'v2.8.6'
+        default: 'v2.8.7'
       compare_startup:
         description: 'Compare the packaged candidate with v2.8.2 on hosted Windows before uploading'
         type: boolean
         default: false
+      automatic_translation_pause_until:
+        description: 'Optional UTC timestamp from a long upstream Retry-After for the automatic live probe'
+        required: false
+        type: string
 
 jobs:
   build-windows:
@@ -110,8 +114,12 @@ jobs:
         run: npm run build:win
       - name: Verify bundled default translation configuration
         run: node scripts/check-default-translation-bundle.mjs
+      - name: Verify translation model selection and retry behavior
+        run: node --test tests/translation-server.test.js tests/lyric-translation-retry.test.js
       - name: Verify real translation with the packaged default service
-        timeout-minutes: 3
+        timeout-minutes: 13
+        env:
+          MINERADIO_AUTOMATIC_TRANSLATION_PAUSE_UNTIL: ${{ inputs.automatic_translation_pause_until }}
         run: node scripts/verify-translation-live.js dist/win-unpacked/resources/app.asar
       - uses: actions/upload-artifact@v4
         if: always()

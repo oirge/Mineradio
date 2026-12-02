@@ -6,6 +6,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { EventEmitter } = require('node:events');
 const { requestTranslation, testTranslationConfiguration, TRANSLATION_RESPONSE_MAX_BYTES } = require('../desktop/translation-client');
+const { buildMessages } = require('../public/lyric-translation-result');
 const configuration = { endpoint: 'https://translation.invalid/v1/chat/completions?api-version=test', model: 'test-model', apiKey: 'synthetic-only-secret', enabled: true, revision: 3 };
 const messages = [{ role: 'user', content: 'Translate a synthetic lyric.' }];
 function response(content = '1. 测试译文', status = 200, headers = {}) { return new Response(JSON.stringify({ model: 'synthetic-private-upstream-model', choices: [{ message: { content } }] }), { status, headers }); }
@@ -42,9 +43,31 @@ test('oversized declared response is cancelled without reading the body', async 
 });
 test('upstream errors redact credentials and URLs while preserving retry information', async () => {
   await assert.rejects(requestTranslation(configuration, messages, { fetch: async () => new Response(JSON.stringify({ error: { message: 'Failed ' + configuration.apiKey + ' ' + configuration.endpoint } }), { status: 429, headers: { 'retry-after': '5' } }) }), error => {
-    assert.equal(error.code, 'UPSTREAM_HTTP_429'); assert.equal(error.retryAfterMs, 5000); assert.equal(error.retryable, true);
+    assert.equal(error.code, 'UPSTREAM_HTTP_429'); assert.ok(error.retryAfterMs > 0 && error.retryAfterMs <= 5000); assert.equal(error.retryable, true);
     assert.ok(!error.message.includes(configuration.apiKey)); assert.ok(!error.message.includes(configuration.endpoint)); return true;
   });
+});
+test('upstream backoff prevents dispatching extra models even for a plain-text error', async () => {
+  const config = { ...configuration, revision: 113 };
+  for (const status of [429, 503]) {
+    let calls = 0;
+    await assert.rejects(requestTranslation(config, messages, { fetch: async () => {
+      calls++;
+      return new Response('Provider is busy', { status, headers: { 'retry-after': '11' } });
+    } }), error => error.status === status && error.retryable && error.retryAfterMs > 0 && error.retryAfterMs <= 11000);
+    assert.equal(calls, 1);
+  }
+});
+test('a single model rate limit without a waiting period still allows another model to translate', async () => {
+  const config = { ...configuration, revision: 114 };
+  const calls = [];
+  await requestTranslation(config, messages, { fetch: async (_url, options) => {
+    calls.push(options.method);
+    if (options.method === 'GET') return Response.json({ data: [{ id: 'available-model' }] });
+    const { model } = JSON.parse(options.body);
+    return model === config.model ? new Response('Model throttled', { status: 429 }) : response();
+  } });
+  assert.deepEqual(calls, ['POST', 'GET', 'POST']);
 });
 test('deadline and client disconnect abort the actual request', async () => {
   const blockedFetch = (_url, options) => new Promise((_resolve, reject) => options.signal.addEventListener('abort', () => reject(Object.assign(new Error('cancel'), { name: 'AbortError' })), { once: true }));
@@ -164,11 +187,128 @@ test('a stalled configured model yields to an available model and later requests
   await requestTranslation(config, messages, { fetch });
   assert.deepEqual(calls, [config.model, 'catalog', 'another-model', 'another-model']);
 });
+test('cold automatic discovery starts a later candidate while earlier models are still slow', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const config = { ...configuration, model: '', revision: 112 };
+  const modelIds = ['first', 'second', 'third', 'available', 'unused'];
+  const firstStarted = Promise.withResolvers();
+  const models = [];
+  const controller = new AbortController();
+  const pending = requestTranslation(config, messages, { signal: controller.signal, fetch: async (_url, options) => {
+    if (options.method === 'GET') return Response.json({ data: modelIds.map(id => ({ id })) });
+    const { model } = JSON.parse(options.body);
+    models.push(model);
+    if (model === 'available') return response();
+    firstStarted.resolve();
+    return new Promise((_, reject) => options.signal.addEventListener('abort', () => reject(options.signal.reason), { once: true }));
+  } });
+  try {
+    await firstStarted.promise;
+    for (let i = 0; i < 3; i++) {
+      t.mock.timers.tick(4000);
+      await new Promise(resolve => setImmediate(resolve));
+    }
+    assert.deepEqual(models, modelIds.slice(0, 4));
+    assert.equal((await pending).data.choices[0].message.content, '1. 测试译文');
+  } finally {
+    controller.abort();
+    await pending.catch(() => {});
+  }
+});
+test('retrying after the translation deadline reaches untried advertised models first', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const config = { ...configuration, model: '', revision: 111 };
+  const lyricLines = [{ text: 'The river flows.', target: 'Simplified Chinese' }];
+  const starts = Array.from({ length: 3 }, () => Promise.withResolvers());
+  let attempts = 0;
+  const fetch = async (_url, options) => {
+    if (options.method === 'GET') {
+      return Response.json({ data: [{ id: 'stalled-first' }, { id: 'stalled-second' }, { id: 'available-model' }] });
+    }
+    const { model } = JSON.parse(options.body);
+    starts[attempts++]?.resolve(model);
+    if (model === 'available-model') return response('1. 河水流淌。');
+    return new Promise((_, reject) => options.signal.addEventListener('abort', () => reject(options.signal.reason), { once: true }));
+  };
+  const options = { fetch, lyricLines, timeoutMs: 7000 };
+  const prompt = buildMessages(lyricLines);
+  const first = requestTranslation(config, prompt, options);
+  assert.equal(await starts[0].promise, 'stalled-first');
+  t.mock.timers.tick(4000);
+  assert.equal(await starts[1].promise, 'stalled-second');
+  t.mock.timers.tick(3000);
+  await assert.rejects(first, { code: 'UPSTREAM_TIMEOUT' });
+
+  const controller = new AbortController();
+  const retry = requestTranslation(config, prompt, { ...options, signal: controller.signal });
+  try {
+    assert.equal(await starts[2].promise, 'available-model');
+    assert.deepEqual((await retry).translations, ['河水流淌。']);
+  } finally {
+    controller.abort();
+    await retry.catch(() => {});
+  }
+});
+test('a successful HTTP reply with wrong-language or echoed lyrics cannot claim the model cache', async () => {
+  const lyricLines = [
+    { text: '微风轻轻吹过', target: 'English' },
+    { text: '蓝色天空', target: 'English' },
+  ];
+  const models = [];
+  const config = { ...configuration, revision: 108 };
+  const fetch = async (_url, options) => {
+    if (options.method === 'GET') return Response.json({ data: [{ id: 'working-model' }] });
+    const { model } = JSON.parse(options.body);
+    models.push(model);
+    return model === config.model ? response('1. 微风轻轻吹过\n2. 不正确的译文')
+      : response('1: A gentle breeze passes by.\n2： Blue sky.');
+  };
+  const options = { fetch, lyricLines };
+  for (let i = 0; i < 2; i++) {
+    const result = await requestTranslation(config, buildMessages(lyricLines), options);
+    assert.deepEqual(result.translations, ['A gentle breeze passes by.', 'Blue sky.']);
+  }
+  assert.deepEqual(models, [config.model, 'working-model', 'working-model']);
+});
+test('partially correct replies can fill separate lines without shifting their positions', async () => {
+  const lyricLines = [
+    { text: 'First lyric.', target: 'Simplified Chinese' },
+    { text: 'Second lyric.', target: 'Simplified Chinese' },
+    { text: 'Third lyric.', target: 'Simplified Chinese' },
+  ];
+  const config = { ...configuration, revision: 109 };
+  const result = await requestTranslation(config, buildMessages(lyricLines), {
+    lyricLines,
+    fetch: async (_url, options) => {
+      if (options.method === 'GET') return Response.json({ data: [{ id: 'second-model' }] });
+      return response(JSON.parse(options.body).model === config.model ? '1. 第一行。\n3. 第三行。' : '2. 第二行。');
+    },
+  });
+  assert.deepEqual(result.translations, ['第一行。', '第二行。', '第三行。']);
+});
+test('keeps verified lines and the retry delay when the next model is throttled', async () => {
+  const lyricLines = [
+    { text: 'First lyric.', target: 'Simplified Chinese' },
+    { text: 'Second lyric.', target: 'Simplified Chinese' },
+  ];
+  const config = { ...configuration, revision: 110 };
+  const result = await requestTranslation(config, buildMessages(lyricLines), {
+    lyricLines,
+    fetch: async (_url, options) => {
+      if (options.method === 'GET') return Response.json({ data: [{ id: 'second-model' }] });
+      return JSON.parse(options.body).model === config.model ? response('2. 第二行。')
+        : new Response('Provider is busy', { status: 429, headers: { 'retry-after': '11' } });
+    },
+  });
+  assert.deepEqual(result.translations, ['', '第二行。']);
+  assert.ok(result.retryAfterMs > 0 && result.retryAfterMs <= 11000);
+});
 function serverHarness(provider = () => configuration) {
   const source = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
   const start = source.indexOf('async function handleLyricTranslateRequest('), end = source.indexOf('// ====================================================================\n//  HTTP Server', start);
   const calls = [], scope = { AbortController, Buffer, console: { warn() {} }, translationSettingsProvider: provider,
-    readRequestBody: req => Promise.resolve(req.body), sendJSON: (res, value, status = 200) => { res.result = value; res.status = status; res.writableEnded = true; },
+    readRequestBody: req => Promise.resolve(req.body), buildLyricTranslationMessages: buildMessages,
+    sendJSON: (res, value, status = 200) => { res.result = value; res.status = status; res.writableEnded = true; },
     requestTranslation: (config, content, options) => { calls.push({ config, content, options }); return requestTranslation(config, content, { ...options, fetch: async () => response() }); } };
   vm.runInNewContext(source.slice(start, end), scope);
   return { calls, async call(body = {}) { const res = new EventEmitter(); res.destroyed = false; res.writableEnded = false; await scope.handleLyricTranslateRequest({ method: 'POST', body }, res); return res; } };
@@ -183,6 +323,19 @@ test('HTTP request body cannot replace the saved endpoint, model or credentials'
   const server = serverHarness(), result = await server.call({ messages, endpoint: 'https://external.invalid', model: 'untrusted', apiKey: 'untrusted' });
   assert.equal(result.result.ok, true); assert.equal(result.result.revision, 3);
   assert.equal(server.calls[0].config, configuration);
+});
+test('HTTP lyric batches use the real prompt and return the validated translation slots', async () => {
+  const server = serverHarness();
+  const invalid = await server.call({ lyricLines: [{ text: 'Original lyric.' }] });
+  assert.equal(invalid.status, 400);
+  assert.equal(server.calls.length, 0);
+  const lyricLines = [{ text: 'Original lyric.', target: 'Simplified Chinese' }];
+  const result = await server.call({ lyricLines, messages: [{ role: 'user', content: 'Ignored prompt' }] });
+  assert.equal(result.result.ok, true);
+  assert.deepEqual(result.result.translations, ['测试译文']);
+  assert.equal(result.result.body, undefined);
+  assert.match(server.calls[0].content[0].content, /Translate ALL 1 lines into Simplified Chinese/);
+  assert.match(server.calls[0].content[1].content, /1\. \[→Simplified Chinese\] Original lyric\./);
 });
 
 test('default service responses and errors omit upstream identity and credentials', async () => {

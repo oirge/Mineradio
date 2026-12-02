@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const MineradioLyricTranslationResult = require('../public/lyric-translation-result');
 const root = path.join(__dirname, '..');
 const appSource = fs.readFileSync(path.join(root, 'public', 'app.js'), 'utf8');
 const appStart = appSource.indexOf('var LYRIC_LLM_TRANSLATE_STORE_KEY =');
@@ -21,7 +22,7 @@ function client(options = {}) {
   const saved = {};
   let authorizedCalls = 0;
   const scope = {
-    console: { warn() {} }, AbortController,
+    console: { warn() {} }, AbortController, MineradioLyricTranslationResult,
     setTimeout: (fn, ms) => { const id = ++sequence; timers.set(id, { fn, ms }); return id; },
     clearTimeout: id => timers.delete(id),
     document: { getElementById: () => null },
@@ -103,15 +104,37 @@ test('invalid response language is retried, never cached as empty or reported co
 });
 
 test('partial result retries only missing numbered lines without shifting translations', async () => {
-  const c = client({ lines: ['第一行', '第二行', '第三行'], reply: (_, n) => n === 1 ? reply('1. First line.\n3. Third line.') : reply('1. Second line.') });
+  const c = client({ lines: ['第一行', '第二行', '第三行'], reply: (_, n) => n === 1
+    ? { ...reply('1. First line.\n3. Third line.'), retryAfterMs: 11000 } : reply('1. Second line.') });
   await c.start();
   assert.equal(c.scope.lyricsLines[0].translation, 'First line.');
   assert.equal(c.scope.lyricsLines[1].translation, undefined);
   assert.equal(c.scope.lyricsLines[2].translation, 'Third line.');
-  await c.fire(2000); await c.finish();
-  assert.ok(c.requests[1].data.messages[1].content.includes('第二行'));
-  assert.ok(!c.requests[1].data.messages[1].content.includes('第三行'));
+  await c.fire(11000); await c.finish();
+  assert.deepEqual(c.requests[1].data.lyricLines, [{ text: '第二行', target: 'English' }]);
   assert.equal(c.scope.lyricLlmTranslateState.done, 3);
+});
+
+test('mixed-language lyrics are sent as a batch per target and attached in song order', async () => {
+  const expected = {
+    'Back to the shore.': '回到岸边。',
+    '蓝色天空': 'Blue sky.',
+    'Clouds roll past.': '云朵飘过。'
+  };
+  const c = client({
+    lines: Object.keys(expected),
+    reply: request => ({ ok: true, translations: request.data.lyricLines.map(line => expected[line.text]) })
+  });
+  await c.start();
+  await c.fire(60);
+  await c.finish();
+  assert.deepEqual(c.requests.map(request => request.data.lyricLines.map(line => line.target)), [
+    ['Simplified Chinese', 'Simplified Chinese'],
+    ['English']
+  ]);
+  assert.deepEqual(c.scope.lyricsLines.map(line => line.translation), Object.values(expected));
+  assert.ok(c.chips.includes('翻译完成 3/3'));
+  assert.ok(!c.chips.some(text => text?.includes('重试')));
 });
 
 test('duplicate lyrics make one request item and update every matching line', async () => {

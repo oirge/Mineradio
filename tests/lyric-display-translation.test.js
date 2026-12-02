@@ -228,14 +228,14 @@ test('渲染层：行池管理/轨道滚动/译文门控/接线齐全', () => {
   assert.match(appJs, /translationOpacity \* 0\.66/);
   // 池更新签名短路（含 custom 行数）
   assert.match(appJs, /lyricCustomLineCountValue\(\), lines\.length, stageLyrics\.styleVersion/);
-  // 目标语言：值函数、逐行客户端判向（含汉字→英文、其余→中文）、方向校验、缓存键带逐行目标语、每行 [→X] 标注、变更 setter
+  // 目标语言随逐行请求与缓存键传递，播放器与本地代理使用同一套译文校验。
   assert.match(appJs, /function lyricTranslateTargetValue\(\) \{/);
   assert.match(appJs, /function lyricLineTranslateTarget\(sourceText\) \{/);
   assert.match(appJs, /return lyricHasHan\(sourceText\) \? 'English' : 'Simplified Chinese';/);
   assert.match(appJs, /function lyricTranslationLooksValid\(translated, target\) \{/);
   assert.match(appJs, /lyricLlmTranslateCacheKey\(target \+/);
-  assert.match(appJs, /'\. \[→' \+ item\.target \+ '\] ' \+ item\.text/);
-  assert.match(appJs, /Translate ALL \+ batch\.length|Translate each line into its tagged target language/);
+  assert.match(appJs, /lyricLines: batch\.map/);
+  assert.match(indexHtml, /<script src="lyric-translation-result\.js"><\/script>[\s\S]*<script src="app\.js"><\/script>/);
   assert.match(appJs, /function setLyricTranslateTarget\(value\) \{/);
   assert.match(indexHtml, /id="lyric-translate-target"/);
 });
