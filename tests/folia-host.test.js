@@ -851,3 +851,16 @@ test('mute restores the previous audible volume and invalid requests return erro
     assert.equal((await h.request('seek', { seconds: Infinity })).error.code, 'INVALID_SEEK');
     assert.equal((await h.request('unknown')).error.code, 'METHOD_NOT_FOUND');
 });
+test('mute preserves very low volume and repeated unmute does not raise the volume', async () => {
+    for (const volume of [0.01, 0.005, 0.00001, 0.37]) {
+        const h = harness();
+        await h.request('setVolume', { volume });
+        h.context.lastNonZeroVolume = 1;
+        assert.equal((await h.request('setMuted', { muted: false })).result.volume, volume);
+        await h.request('setVolume', { volume });
+        for (let repeat = 0; repeat < 3; repeat++) {
+            assert.equal((await h.request('setMuted', { muted: true })).result.volume, 0);
+            assert.equal((await h.request('setMuted', { muted: false })).result.volume, volume);
+        }
+    }
+});

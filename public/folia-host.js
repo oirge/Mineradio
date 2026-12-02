@@ -144,7 +144,7 @@
       replayGain: Object.assign({ enabled: false, mode: 'track', preampDb: 0, clipGuard: true }, global.replayGainSettings),
       gapless: Object.assign({ enabled: true, crossfadeSeconds: 0 }, global.gaplessSettings),
       audioChain: audioPreferences.audioChain, outputDevice: audioPreferences.outputDevice,
-      muted: volume <= 0.0001 || !!(media && media.muted), playMode: global.playMode || 'loop',
+      muted: volume <= 0 || !!(media && media.muted), playMode: global.playMode || 'loop',
       playbackPlaylistId: playbackPlaylistId, playbackPlaylistName: playbackPlaylistName,
       queueRevision: queueRevision, libraryRevision: libraryRevision, lyricsRevision: lyricsRevision,
       uiLanguage: global.uiLanguage === 'en' ? 'en' : 'zh-CN',
@@ -862,7 +862,10 @@
         call('setVolume', clamp(Number(params.volume), 0, 1), true); return getState();
       case 'setMuted':
         if (typeof params.muted !== 'boolean') fail('INVALID_MUTED', '静音状态无效');
-        call('setVolume', params.muted ? 0 : clamp(number(global.lastNonZeroVolume, 0.7), 0.01, 1), true); return getState();
+        if (params.muted !== (number(global.targetVolume, 0) <= 0)) {
+          call('setVolume', params.muted ? 0 : clamp(number(global.lastNonZeroVolume, 0.7), Number.MIN_VALUE, 1), true);
+        }
+        return getState();
       case 'setPlayMode':
         if (['loop', 'shuffle', 'single'].indexOf(params.mode) < 0) fail('INVALID_PLAY_MODE', '播放模式无效');
         call('setPlayMode', params.mode, { toast: false }); return getState();

@@ -13,8 +13,9 @@
     node('translation-source-close').setAttribute('aria-label', text('关闭', 'Close'));
     if (node('translation-source-open')) node('translation-source-open').textContent = text('自定义翻译源', 'Custom translation source');
     node('translation-source-key').placeholder = state.hasApiKey ? text('已保存；留空保留原密钥', 'Saved; leave empty to keep the key') : text('本地服务可留空', 'Optional for local services');
+    node('translation-source-model').placeholder = text('留空自动选择可用模型', 'Leave empty to select an available model');
     var summary = node('translation-source-summary');
-    if (summary) summary.textContent = state.configured && state.enabled ? text('已配置 · ', 'Configured · ') + state.model
+    if (summary) summary.textContent = state.configured && state.enabled ? text('已配置 · ', 'Configured · ') + (state.model || text('自动选择模型', 'Automatic model selection'))
       : state.defaultAvailable ? text('使用默认翻译源', 'Using default translation') : text('尚未启用自定义翻译源', 'Custom translation is not enabled');
     node('translation-source-storage').textContent = state.keyUnavailable
       ? text('无法读取保存的密钥，请重新填写或清除后再保存。', 'The saved key cannot be read. Enter it again or clear it, then save.')

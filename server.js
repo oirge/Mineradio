@@ -2975,7 +2975,7 @@ async function handleLyricTranslateRequest(req, res) {
   res.on('close', cancel);
   try {
     const configuration = translationSettingsProvider && translationSettingsProvider();
-    if (!configuration || !configuration.enabled || !configuration.endpoint || !configuration.model) {
+    if (!configuration || !configuration.enabled || !configuration.endpoint) {
       sendJSON(res, { ok: false, error: 'NOT_CONFIGURED', code: 'NOT_CONFIGURED', message: '请先在设置中配置并启用自己的翻译源', retryable: false }, 400);
       return;
     }

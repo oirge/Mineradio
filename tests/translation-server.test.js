@@ -21,7 +21,7 @@ test('requests use the configured endpoint/model/key and preserve UTF-8 split ac
   const body = JSON.parse(request.options.body); assert.equal(body.model, 'test-model'); assert.equal(body.stream, false);
 });
 test('unconfigured/disabled sources make no network request and are not retried', async () => {
-  for (const config of [null, { ...configuration, enabled: false }, { ...configuration, endpoint: '' }, { ...configuration, model: '' }, { ...configuration, keyUnavailable: true }]) {
+  for (const config of [null, { ...configuration, enabled: false }, { ...configuration, endpoint: '' }, { ...configuration, keyUnavailable: true }]) {
     await assert.rejects(requestTranslation(config, messages, { fetch: () => { throw new Error('unexpected request'); } }), error => error.code === 'NOT_CONFIGURED' && error.retryable === false);
   }
 });
@@ -61,6 +61,108 @@ test('a stalled response body is cancelled at the deadline even after headers ar
 test('testing a saved source validates an actual model reply without returning credentials', async () => {
   assert.deepEqual(await testTranslationConfiguration({ ...configuration, enabled: false }, { fetch: async () => response('OK') }), { ok: true, message: '连接成功，模型可用' });
   assert.equal((await testTranslationConfiguration(configuration, { fetch: async () => response('') })).ok, false);
+});
+test('automatic selection tries every advertised model without a name whitelist and remembers the working model', async () => {
+  const config = { ...configuration, model: '', revision: 101 };
+  const calls = [];
+  const fetch = async (url, options) => {
+    if (options.method === 'GET') {
+      assert.equal(url, 'https://translation.invalid/v1/models?api-version=test');
+      assert.equal(options.headers.Authorization, 'Bearer ' + configuration.apiKey);
+      return new Response(JSON.stringify({ data: [{ id: 'embedding-only' }, { id: 'arbitrary/new-model' }] }));
+    }
+    const body = JSON.parse(options.body); calls.push(body.model);
+    return body.model === 'embedding-only' ? new Response(JSON.stringify({ error: { message: 'Not a chat model' } }), { status: 404 }) : response();
+  };
+  await requestTranslation(config, messages, { fetch });
+  await requestTranslation(config, messages, { fetch });
+  assert.deepEqual(calls, ['embedding-only', 'arbitrary/new-model', 'arbitrary/new-model']);
+});
+test('an unavailable configured model falls back and retries models that reject temperature without it', async () => {
+  const config = { ...configuration, revision: 102 };
+  const bodies = [];
+  await requestTranslation(config, messages, { fetch: async (_url, options) => {
+    if (options.method === 'GET') return new Response(JSON.stringify({ data: [{ id: 'test-model' }, { id: 'reasoning-model' }] }));
+    const body = JSON.parse(options.body); bodies.push(body);
+    if (body.model === 'test-model') return new Response(JSON.stringify({ error: 'Unavailable model' }), { status: 503 });
+    if ('temperature' in body) return new Response(JSON.stringify({ error: 'Unsupported temperature' }), { status: 400 });
+    return response();
+  } });
+  assert.deepEqual(bodies.map(body => body.model), ['test-model', 'reasoning-model', 'reasoning-model']);
+  assert.equal('temperature' in bodies[2], false);
+});
+test('empty replies are skipped and model caches are isolated by credentials and revision', async () => {
+  for (const apiKey of ['isolated-key-one', 'isolated-key-two']) {
+    let listings = 0;
+    await requestTranslation({ ...configuration, apiKey, revision: 103 }, messages, { fetch: async (_url, options) => {
+      if (options.method === 'GET') { listings++; return new Response(JSON.stringify({ data: [{ id: 'valid-model' }] })); }
+      return response(JSON.parse(options.body).model === 'test-model' ? '' : '1. 有效译文');
+    } });
+    assert.equal(listings, 1);
+  }
+});
+test('authentication failure and pre-aborted requests do not enumerate models', async () => {
+  const controller = new AbortController(); controller.abort();
+  await assert.rejects(requestTranslation(configuration, messages, { signal: controller.signal, fetch: () => assert.fail('No request expected') }), { code: 'UPSTREAM_TIMEOUT' });
+  let calls = 0;
+  await assert.rejects(requestTranslation({ ...configuration, revision: 104 }, messages, { fetch: async () => {
+    calls++; return new Response(JSON.stringify({ error: 'Invalid key' }), { status: 401 });
+  } }), { code: 'UPSTREAM_HTTP_401' });
+  assert.equal(calls, 1);
+});
+test('model discovery shares the translation deadline and cancels stalled response bodies', async () => {
+  let cancelled = false;
+  await assert.rejects(requestTranslation({ ...configuration, model: '', revision: 105 }, messages, { timeoutMs: 15,
+    fetch: async () => new Response(new ReadableStream({ cancel() { cancelled = true; } })) }), { code: 'UPSTREAM_TIMEOUT' });
+  assert.equal(cancelled, true);
+});
+test('a slow advertised model can still win after another candidate starts', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const firstStarted = Promise.withResolvers();
+  const secondStarted = Promise.withResolvers();
+  const pending = requestTranslation({ ...configuration, model: '', revision: 106 }, messages, {
+    fetch: async (_url, options) => {
+      if (options.method === 'GET') return Response.json({ data: [{ id: 'slow-but-working' }, { id: 'stalled' }] });
+      const first = JSON.parse(options.body).model === 'slow-but-working';
+      if (first) return new Promise(resolve => firstStarted.resolve({ resolve, signal: options.signal }));
+      return new Promise((_, reject) => {
+        options.signal.addEventListener('abort', () => reject(options.signal.reason), { once: true });
+        secondStarted.resolve(options.signal);
+      });
+    },
+  });
+  const first = await firstStarted.promise;
+  t.mock.timers.tick(8000);
+  const secondSignal = await secondStarted.promise;
+  t.mock.timers.tick(9000);
+  assert.equal(first.signal.aborted, false);
+  first.resolve(response('1. 等到译文'));
+  assert.equal((await pending).data.choices[0].message.content, '1. 等到译文');
+  assert.equal(secondSignal.aborted, true);
+});
+test('a stalled configured model yields to an available model and later requests reuse it', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const config = { ...configuration, revision: 107 };
+  const calls = [];
+  let preferredSignal;
+  const fetch = async (_url, options) => {
+    if (options.method === 'GET') {
+      assert.equal(preferredSignal.aborted, false);
+      calls.push('catalog');
+      return Response.json({ data: [{ id: config.model }, { id: 'another-model' }] });
+    }
+    const { model } = JSON.parse(options.body);
+    calls.push(model);
+    if (model !== config.model) return response();
+    preferredSignal = options.signal;
+    return new Promise((_, reject) => options.signal.addEventListener('abort', () => reject(options.signal.reason), { once: true }));
+  };
+  const pending = requestTranslation(config, messages, { fetch });
+  t.mock.timers.tick(8000);
+  await pending;
+  assert.equal(preferredSignal.aborted, true);
+  await requestTranslation(config, messages, { fetch });
+  assert.deepEqual(calls, [config.model, 'catalog', 'another-model', 'another-model']);
 });
 function serverHarness(provider = () => configuration) {
   const source = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
