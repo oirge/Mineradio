@@ -2,9 +2,13 @@
 
 const { fetchWithSystemCertificateAuthorities } = require('./system-certificate-authorities');
 const { createHash } = require('node:crypto');
+const timers = require('node:timers/promises');
 
 const TRANSLATION_RESPONSE_MAX_BYTES = 400000;
 const TRANSLATION_TIMEOUT_MS = 45000;
+const MODEL_FALLBACK_DELAY_MS = 8000;
+const CACHED_MODEL_FALLBACK_DELAY_MS = 20000;
+const DISCOVERED_MODEL_TIMEOUT_MS = 25000;
 const workingModels = new Map();
 
 function translationError(code, message, status = 502, retryable = true, retryAfterMs = 0) {
@@ -16,7 +20,7 @@ function redactTranslationMessage(value, configuration) {
   if (configuration && configuration.apiKey) message = message.split(configuration.apiKey).join('[REDACTED]');
   return message.replace(/https?:\/\/[^\s"'<>]+/gi, '[接口地址]').slice(0, 240);
 }
-async function readBoundedTranslationResponse(response, controller) {
+async function readBoundedTranslationResponse(response, controller, signal = controller.signal) {
   const declared = Number(response.headers && response.headers.get('content-length'));
   if (declared > TRANSLATION_RESPONSE_MAX_BYTES) {
     controller.abort();
@@ -26,13 +30,13 @@ async function readBoundedTranslationResponse(response, controller) {
   if (!response.body || typeof response.body.getReader !== 'function') throw translationError('UPSTREAM_INVALID_RESPONSE', '翻译服务返回空内容', 502, true);
   const reader = response.body.getReader(), decoder = new TextDecoder();
   const cancel = () => { void reader.cancel().catch(() => {}); };
-  controller.signal.addEventListener('abort', cancel, { once: true });
+  signal.addEventListener('abort', cancel, { once: true });
   let bytes = 0, text = '';
   try {
     while (true) {
-      if (controller.signal.aborted) throw Object.assign(new Error('Aborted'), { name: 'AbortError' });
+      if (signal.aborted) throw Object.assign(new Error('Aborted'), { name: 'AbortError' });
       const result = await reader.read();
-      if (controller.signal.aborted) throw Object.assign(new Error('Aborted'), { name: 'AbortError' });
+      if (signal.aborted) throw Object.assign(new Error('Aborted'), { name: 'AbortError' });
       if (result.done) break;
       bytes += result.value.byteLength;
       if (bytes > TRANSLATION_RESPONSE_MAX_BYTES) {
@@ -43,7 +47,7 @@ async function readBoundedTranslationResponse(response, controller) {
       text += decoder.decode(result.value, { stream: true });
     }
     return text + decoder.decode();
-  } finally { controller.signal.removeEventListener('abort', cancel); reader.releaseLock(); }
+  } finally { signal.removeEventListener('abort', cancel); reader.releaseLock(); }
 }
 async function requestTranslationModel(configuration, messages, options = {}) {
   if (!configuration || !configuration.enabled || !configuration.endpoint || !configuration.model || configuration.keyUnavailable) {
@@ -81,7 +85,7 @@ async function requestTranslationModel(configuration, messages, options = {}) {
     if (typeof content !== 'string' || !content.trim()) throw translationError('UPSTREAM_INVALID_RESPONSE', '模型未返回有效译文', 502, true);
     return { text, data, status: response.status };
   } catch (error) {
-    if (error.name === 'AbortError') throw translationError('UPSTREAM_TIMEOUT', '翻译服务超过 45 秒未响应', 502, true);
+    if (error.name === 'AbortError') throw translationError('UPSTREAM_TIMEOUT', '翻译模型请求超时', 502, true);
     if (!error.code || !/^(NOT_CONFIGURED|UPSTREAM_[A-Z0-9_]+)$/.test(error.code)) {
       throw translationError('UPSTREAM_NETWORK_ERROR', '连接翻译服务失败，请检查地址、网络和证书', 502, true);
     }
@@ -91,6 +95,20 @@ async function requestTranslationModel(configuration, messages, options = {}) {
     clearTimeout(timer);
     if (options.signal) options.signal.removeEventListener('abort', cancel);
   }
+}
+async function discoverTranslationModels(configuration, fetch, parentSignal) {
+  const controller = new AbortController();
+  const signal = AbortSignal.any([parentSignal, controller.signal]);
+  const url = new URL(configuration.endpoint);
+  url.pathname = url.pathname.replace(/\/chat\/completions\/?$/, '/models');
+  const headers = { Accept: 'application/json' };
+  if (configuration.apiKey) headers.Authorization = 'Bearer ' + configuration.apiKey;
+  const response = await fetch(url.toString(), { method: 'GET', headers, redirect: 'error', signal });
+  const text = await readBoundedTranslationResponse(response, controller, signal);
+  if (!response.ok) throw translationError('UPSTREAM_HTTP_' + response.status, '无法获取翻译模型列表', response.status, response.status >= 500);
+  const data = JSON.parse(text);
+  return (Array.isArray(data?.data) ? data.data : []).map(entry => entry?.id).filter(model =>
+    typeof model === 'string' && model.trim() && model.length <= 200 && !/[\x00-\x1f\x7f]/.test(model));
 }
 async function requestTranslation(configuration, messages, options = {}) {
   if (!configuration || !configuration.enabled || !configuration.endpoint || configuration.keyUnavailable) {
@@ -107,67 +125,74 @@ async function requestTranslation(configuration, messages, options = {}) {
   const cacheKey = createHash('sha256').update(JSON.stringify([configuration.endpoint, configuration.apiKey,
     configuration.model, configuration.revision, !!configuration.builtin])).digest('hex');
   const cached = workingModels.get(cacheKey);
-  const candidates = cached && cached.expires > Date.now() ? [cached.model] : [];
-  if (configuration.model && !candidates.includes(configuration.model)) candidates.push(configuration.model);
-  const attempted = new Set();
-  let discovered = false, lastError;
-  try {
+  const cachedModel = cached?.expires > Date.now() ? cached.model : null;
+  const preferred = [...new Set([cachedModel, configuration.model].filter(Boolean))];
+  const startingModels = new Set(preferred);
+  let discovery, discoveryError, lastError, fatalError;
+  const findModels = () => discoverTranslationModels(configuration, options.fetch || fetchWithSystemCertificateAuthorities, controller.signal)
+    .then(models => [...new Set(models)].filter(model => !startingModels.has(model)))
+    .catch(error => {
+      discoveryError = error.code && /^UPSTREAM_/.test(error.code) ? error
+        : translationError('UPSTREAM_INVALID_RESPONSE', '无法获取翻译模型列表', 502, true);
+      return [];
+    });
+
+  function selectionError() {
+    if (fatalError) return fatalError;
+    if (controller.signal.aborted) return translationError('UPSTREAM_TIMEOUT', '翻译服务请求超时或已取消', 502, true);
+    return lastError || discoveryError || translationError('UPSTREAM_NO_AVAILABLE_MODEL', '接口没有可用于翻译的模型，请检查模型权限或稍后重试', 502, true);
+  }
+
+  async function tryModels() {
     while (!controller.signal.aborted) {
-      if (!candidates.length) {
-        if (discovered) break;
-        discovered = true;
-        const url = new URL(configuration.endpoint);
-        url.pathname = url.pathname.replace(/\/chat\/completions\/?$/, '/models');
-        const headers = { Accept: 'application/json' };
-        if (configuration.apiKey) headers.Authorization = 'Bearer ' + configuration.apiKey;
-        try {
-          const response = await (options.fetch || fetchWithSystemCertificateAuthorities)(url.toString(), {
-            method: 'GET', headers, redirect: 'error', signal: controller.signal,
-          });
-          const text = await readBoundedTranslationResponse(response, controller);
-          if (!response.ok) throw translationError('UPSTREAM_HTTP_' + response.status, '无法获取翻译模型列表', response.status, response.status >= 500);
-          const data = JSON.parse(text);
-          for (const entry of Array.isArray(data.data) ? data.data : []) {
-            const model = entry && entry.id;
-            if (typeof model === 'string' && model.trim() && model.length <= 200 && !/[\x00-\x1f\x7f]/.test(model)
-                && !attempted.has(model) && !candidates.includes(model)) candidates.push(model);
-          }
-        } catch (error) {
-          if (!lastError) lastError = error.code && /^UPSTREAM_/.test(error.code) ? error
-            : translationError('UPSTREAM_INVALID_RESPONSE', '无法获取翻译模型列表', 502, true);
-          break;
-        }
+      let model = preferred.shift();
+      let modelTimeoutMs = timeoutMs;
+      if (!model) {
+        const models = await (discovery ||= findModels());
+        if (controller.signal.aborted) break;
+        model = models.shift();
+        if (!model) break;
+        if (models.length) modelTimeoutMs = Math.min(timeoutMs, DISCOVERED_MODEL_TIMEOUT_MS);
       }
-      if (!candidates.length) break;
-      const model = candidates.shift();
-      if (attempted.has(model)) continue;
-      attempted.add(model);
+      const candidate = { ...configuration, model };
+      const attempt = { ...options, signal: controller.signal, timeoutMs: modelTimeoutMs };
       try {
-        let result;
         try {
-          result = await requestTranslationModel({ ...configuration, model }, messages, { ...options,
-            signal: controller.signal, timeoutMs: Math.min(timeoutMs, 12000) });
+          return { model, result: await requestTranslationModel(candidate, messages, attempt) };
         } catch (error) {
           if (!['UPSTREAM_HTTP_400', 'UPSTREAM_HTTP_422'].includes(error.code)) throw error;
-          result = await requestTranslationModel({ ...configuration, model }, messages, { ...options,
-            signal: controller.signal, timeoutMs: Math.min(timeoutMs, 12000), omitTemperature: true });
+          return { model, result: await requestTranslationModel(candidate, messages, { ...attempt, omitTemperature: true }) };
         }
-        workingModels.delete(cacheKey);
-        workingModels.set(cacheKey, { model, expires: Date.now() + 10 * 60 * 1000 });
-        if (workingModels.size > 16) workingModels.delete(workingModels.keys().next().value);
-        return result;
       } catch (error) {
-        workingModels.delete(cacheKey);
+        if (controller.signal.aborted) break;
+        if (model === cached?.model && workingModels.get(cacheKey) === cached) workingModels.delete(cacheKey);
         lastError = error;
-        if (error.code === 'UPSTREAM_HTTP_401' || error.code === 'UPSTREAM_RESPONSE_TOO_LARGE') break;
+        if (error.code === 'UPSTREAM_HTTP_401' || error.code === 'UPSTREAM_RESPONSE_TOO_LARGE') {
+          fatalError = error;
+          cancel();
+        }
       }
     }
-    if (controller.signal.aborted) throw translationError('UPSTREAM_TIMEOUT', '翻译服务请求超时或已取消', 502, true);
-    throw lastError || translationError('UPSTREAM_NO_AVAILABLE_MODEL', '接口没有可用于翻译的模型，请检查模型权限或稍后重试', 502, true);
-  } catch (error) {
+    throw selectionError();
+  }
+
+  try {
+    // Let the preferred or first advertised model respond before starting a second worker.
+    const primary = tryModels();
+    const fallbackDelay = cachedModel ? CACHED_MODEL_FALLBACK_DELAY_MS : MODEL_FALLBACK_DELAY_MS;
+    const headStart = await Promise.race([primary, timers.setTimeout(fallbackDelay, null, { signal: controller.signal })]);
+    const { model, result } = headStart || await Promise.any([primary, tryModels()]);
+    if (controller.signal.aborted) throw selectionError();
+    workingModels.delete(cacheKey);
+    workingModels.set(cacheKey, { model, expires: Date.now() + 10 * 60 * 1000 });
+    if (workingModels.size > 16) workingModels.delete(workingModels.keys().next().value);
+    return result;
+  } catch (_) {
+    const error = selectionError();
     error.message = redactTranslationMessage(error.message, configuration);
     throw error;
   } finally {
+    cancel();
     clearTimeout(timer);
     if (options.signal) options.signal.removeEventListener('abort', cancel);
   }

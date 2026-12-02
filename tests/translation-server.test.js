@@ -116,6 +116,54 @@ test('model discovery shares the translation deadline and cancels stalled respon
     fetch: async () => new Response(new ReadableStream({ cancel() { cancelled = true; } })) }), { code: 'UPSTREAM_TIMEOUT' });
   assert.equal(cancelled, true);
 });
+test('a slow advertised model can still win after another candidate starts', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const firstStarted = Promise.withResolvers();
+  const secondStarted = Promise.withResolvers();
+  const pending = requestTranslation({ ...configuration, model: '', revision: 106 }, messages, {
+    fetch: async (_url, options) => {
+      if (options.method === 'GET') return Response.json({ data: [{ id: 'slow-but-working' }, { id: 'stalled' }] });
+      const first = JSON.parse(options.body).model === 'slow-but-working';
+      if (first) return new Promise(resolve => firstStarted.resolve({ resolve, signal: options.signal }));
+      return new Promise((_, reject) => {
+        options.signal.addEventListener('abort', () => reject(options.signal.reason), { once: true });
+        secondStarted.resolve(options.signal);
+      });
+    },
+  });
+  const first = await firstStarted.promise;
+  t.mock.timers.tick(8000);
+  const secondSignal = await secondStarted.promise;
+  t.mock.timers.tick(9000);
+  assert.equal(first.signal.aborted, false);
+  first.resolve(response('1. 等到译文'));
+  assert.equal((await pending).data.choices[0].message.content, '1. 等到译文');
+  assert.equal(secondSignal.aborted, true);
+});
+test('a stalled configured model yields to an available model and later requests reuse it', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const config = { ...configuration, revision: 107 };
+  const calls = [];
+  let preferredSignal;
+  const fetch = async (_url, options) => {
+    if (options.method === 'GET') {
+      assert.equal(preferredSignal.aborted, false);
+      calls.push('catalog');
+      return Response.json({ data: [{ id: config.model }, { id: 'another-model' }] });
+    }
+    const { model } = JSON.parse(options.body);
+    calls.push(model);
+    if (model !== config.model) return response();
+    preferredSignal = options.signal;
+    return new Promise((_, reject) => options.signal.addEventListener('abort', () => reject(options.signal.reason), { once: true }));
+  };
+  const pending = requestTranslation(config, messages, { fetch });
+  t.mock.timers.tick(8000);
+  await pending;
+  assert.equal(preferredSignal.aborted, true);
+  await requestTranslation(config, messages, { fetch });
+  assert.deepEqual(calls, [config.model, 'catalog', 'another-model', 'another-model']);
+});
 function serverHarness(provider = () => configuration) {
   const source = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
   const start = source.indexOf('async function handleLyricTranslateRequest('), end = source.indexOf('// ====================================================================\n//  HTTP Server', start);
