@@ -2,10 +2,50 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const { setTimeout: wait } = require('node:timers/promises');
 const { requestTranslation } = require('../desktop/translation-client');
 const { buildMessages } = require('../public/lyric-translation-result');
 const { validateDefaultTranslationConfiguration, loadDefaultTranslationConfiguration } = require('../desktop/default-translation');
 const { fetchWithSystemCertificateAuthorities } = require('../desktop/system-certificate-authorities');
+
+// Use the player's bounded retry policy for full lyric batches.
+const retryDelays = [2000, 5000];
+const maxRetryAfterMs = 120000;
+
+function publicErrorCode(error) {
+  return /^(UPSTREAM_[A-Z0-9_]+|INVALID_TRANSLATION)$/.test(error.code || '') ? error.code : 'LIVE_TRANSLATION_FAILED';
+}
+
+async function verifyBatch(configuration, lines, fetch, attempts) {
+  const translations = Array(lines.length).fill('');
+  let pending = lines.map((text, index) => ({ text, target: 'Simplified Chinese', index }));
+  for (let attempt = 0; ; attempt++) {
+    const started = Date.now();
+    let error;
+    try {
+      const result = await requestTranslation(configuration, buildMessages(pending), { fetch, lyricLines: pending });
+      pending = pending.filter((item, index) => {
+        const line = result.translations[index];
+        if (!line || /[\u3040-\u30ff]/.test(line)) return true;
+        translations[item.index] = line;
+        return false;
+      });
+      if (!pending.length) {
+        attempts.push({ elapsedMs: Date.now() - started, remainingLines: 0 });
+        return translations;
+      }
+      error = Object.assign(new Error('A numbered Chinese translation is missing'), {
+        code: 'INVALID_TRANSLATION', retryAfterMs: result.retryAfterMs
+      });
+    } catch (failure) {
+      error = failure;
+    }
+    const retryAfterMs = Number(error.retryAfterMs) || 0;
+    attempts.push({ error: publicErrorCode(error), elapsedMs: Date.now() - started, remainingLines: pending.length, retryAfterMs });
+    if (error.retryable === false || attempt >= retryDelays.length || retryAfterMs > maxRetryAfterMs) throw error;
+    await wait(Math.max(retryDelays[attempt], retryAfterMs));
+  }
+}
 
 async function main() {
   const asarPath = process.argv[2];
@@ -38,27 +78,22 @@ async function main() {
     ] },
   ];
   const started = Date.now();
-  const report = { realExternalService: true, automaticModelSelection: true, passed: false, observations, batches: [] };
+  const report = { realExternalService: true, automaticModelSelection: true, passed: false, observations, batches: [], batchAttempts: {} };
   let mode;
   try {
     for (const batch of batches) {
       const { lines } = batch;
       mode = batch.mode;
       const model = mode === 'configured' ? configuration.model : '';
-      const lyricLines = lines.map(text => ({ text, target: 'Simplified Chinese' }));
-      const result = await requestTranslation({ ...configuration, model, enabled: true, builtin: true },
-        buildMessages(lyricLines), { fetch, lyricLines });
-      const translated = result.translations;
-      if (translated.length !== lines.length || translated.some(line => !line || /[\u3040-\u30ff]/.test(line))) {
-        throw new Error('A numbered Chinese translation is missing');
-      }
+      const attempts = report.batchAttempts[mode] = [];
+      const translated = await verifyBatch({ ...configuration, model, enabled: true, builtin: true }, lines, fetch, attempts);
       observations.successfulReplies++;
       report.batches.push({ mode, source: lines, translations: translated });
     }
     report.passed = true;
   } catch (error) {
     report.failedMode = mode;
-    report.error = /^UPSTREAM_[A-Z0-9_]+$/.test(error.code || '') ? error.code : 'LIVE_TRANSLATION_FAILED';
+    report.error = publicErrorCode(error);
   }
   report.elapsedMs = Date.now() - started;
   const output = path.join(__dirname, '../verification/translation-live-report.json');
