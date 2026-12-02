@@ -10,7 +10,17 @@ const TRANSLATION_TIMEOUT_MS = 45000;
 const MODEL_FALLBACK_DELAY_MS = 8000;
 const CACHED_MODEL_FALLBACK_DELAY_MS = 20000;
 const DISCOVERED_MODEL_TIMEOUT_MS = 25000;
+const MAX_REMEMBERED_SOURCES = 16;
+const RECENT_ATTEMPTS_TTL_MS = 120000;
+const MAX_RECENT_ATTEMPTS = 64;
 const workingModels = new Map();
+const recentModelAttempts = new Map();
+
+function rememberForSource(store, key, value) {
+  store.delete(key);
+  store.set(key, value);
+  if (store.size > MAX_REMEMBERED_SOURCES) store.delete(store.keys().next().value);
+}
 
 function translationError(code, message, status = 502, retryable = true, retryAfterMs = 0) {
   return Object.assign(new Error(message), { code, status, retryable, retryAfterMs });
@@ -122,18 +132,27 @@ async function requestTranslation(configuration, messages, options = {}) {
     else options.signal.addEventListener('abort', cancel, { once: true });
   }
   const timeoutMs = options.timeoutMs || TRANSLATION_TIMEOUT_MS;
-  const timer = setTimeout(cancel, timeoutMs);
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    cancel();
+  }, timeoutMs);
   const cacheKey = createHash('sha256').update(JSON.stringify([configuration.endpoint, configuration.apiKey,
     configuration.model, configuration.revision, !!configuration.builtin])).digest('hex');
   const cached = workingModels.get(cacheKey);
   const cachedModel = cached?.expires > Date.now() ? cached.model : null;
   const preferred = [...new Set([cachedModel, configuration.model].filter(Boolean))];
   const startingModels = new Set(preferred);
+  const recent = recentModelAttempts.get(cacheKey);
+  const previousAttempts = recent?.expires > Date.now() ? recent.models : [];
+  const attemptOrder = new Map(previousAttempts.map((model, index) => [model, index]));
+  const attempted = new Set();
   const lyrics = options.lyricLines;
   const collected = lyrics ? Array(lyrics.length).fill('') : null;
   let discovery, discoveryError, lastError, fatalError, partialStatus;
   const findModels = () => discoverTranslationModels(configuration, options.fetch || fetchWithSystemCertificateAuthorities, controller.signal)
-    .then(models => [...new Set(models)].filter(model => !startingModels.has(model)))
+    .then(models => [...new Set(models)].filter(model => !startingModels.has(model))
+      .sort((a, b) => (attemptOrder.get(a) ?? -1) - (attemptOrder.get(b) ?? -1)))
     .catch(error => {
       discoveryError = error.code && /^UPSTREAM_/.test(error.code) ? error
         : translationError('UPSTREAM_INVALID_RESPONSE', '无法获取翻译模型列表', 502, true);
@@ -170,6 +189,7 @@ async function requestTranslation(configuration, messages, options = {}) {
         if (!model) break;
         if (models.length) modelTimeoutMs = Math.min(timeoutMs, DISCOVERED_MODEL_TIMEOUT_MS);
       }
+      attempted.add(model);
       const candidate = { ...configuration, model };
       const attempt = { ...options, signal: controller.signal, timeoutMs: modelTimeoutMs };
       try {
@@ -198,17 +218,23 @@ async function requestTranslation(configuration, messages, options = {}) {
   try {
     // Let the preferred or first advertised model respond before starting a second worker.
     const primary = tryModels();
-    const fallbackDelay = cachedModel ? CACHED_MODEL_FALLBACK_DELAY_MS : MODEL_FALLBACK_DELAY_MS;
+    const fallbackDelay = cachedModel && !attemptOrder.has(cachedModel) ? CACHED_MODEL_FALLBACK_DELAY_MS : MODEL_FALLBACK_DELAY_MS;
     const headStart = await Promise.race([primary, timers.setTimeout(fallbackDelay, null, { signal: controller.signal })]);
     const { model, result } = headStart || await Promise.any([primary, tryModels()]);
     if (controller.signal.aborted) throw selectionError();
-    if (model) {
-      workingModels.delete(cacheKey);
-      workingModels.set(cacheKey, { model, expires: Date.now() + 10 * 60 * 1000 });
-      if (workingModels.size > 16) workingModels.delete(workingModels.keys().next().value);
-    }
+    if (model) rememberForSource(workingModels, cacheKey, { model, expires: Date.now() + 10 * 60 * 1000 });
+    recentModelAttempts.delete(cacheKey);
     return result;
   } catch (_) {
+    if (timedOut && attempted.size && !fatalError && !options.signal?.aborted) {
+      // Start the next discovery with models that the deadline prevented us from reaching.
+      const history = recentModelAttempts.get(cacheKey);
+      const earlier = history?.expires > Date.now() ? history.models.filter(model => !attempted.has(model)) : [];
+      rememberForSource(recentModelAttempts, cacheKey, {
+        models: [...earlier, ...attempted].slice(-MAX_RECENT_ATTEMPTS),
+        expires: Date.now() + RECENT_ATTEMPTS_TTL_MS
+      });
+    }
     if (partialStatus !== undefined && !fatalError && !options.signal?.aborted) {
       return { status: partialStatus, translations: collected };
     }

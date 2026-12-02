@@ -165,6 +165,40 @@ test('a stalled configured model yields to an available model and later requests
   await requestTranslation(config, messages, { fetch });
   assert.deepEqual(calls, [config.model, 'catalog', 'another-model', 'another-model']);
 });
+test('retrying after the translation deadline reaches untried advertised models first', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const config = { ...configuration, model: '', revision: 111 };
+  const lyricLines = [{ text: 'The river flows.', target: 'Simplified Chinese' }];
+  const starts = Array.from({ length: 3 }, () => Promise.withResolvers());
+  let attempts = 0;
+  const fetch = async (_url, options) => {
+    if (options.method === 'GET') {
+      return Response.json({ data: [{ id: 'stalled-first' }, { id: 'stalled-second' }, { id: 'available-model' }] });
+    }
+    const { model } = JSON.parse(options.body);
+    starts[attempts++]?.resolve(model);
+    if (model === 'available-model') return response('1. 河水流淌。');
+    return new Promise((_, reject) => options.signal.addEventListener('abort', () => reject(options.signal.reason), { once: true }));
+  };
+  const options = { fetch, lyricLines, timeoutMs: 15000 };
+  const prompt = buildMessages(lyricLines);
+  const first = requestTranslation(config, prompt, options);
+  assert.equal(await starts[0].promise, 'stalled-first');
+  t.mock.timers.tick(8000);
+  assert.equal(await starts[1].promise, 'stalled-second');
+  t.mock.timers.tick(7000);
+  await assert.rejects(first, { code: 'UPSTREAM_TIMEOUT' });
+
+  const controller = new AbortController();
+  const retry = requestTranslation(config, prompt, { ...options, signal: controller.signal });
+  try {
+    assert.equal(await starts[2].promise, 'available-model');
+    assert.deepEqual((await retry).translations, ['河水流淌。']);
+  } finally {
+    controller.abort();
+    await retry.catch(() => {});
+  }
+});
 test('a successful HTTP reply with wrong-language or echoed lyrics cannot claim the model cache', async () => {
   const lyricLines = [
     { text: '微风轻轻吹过', target: 'English' },
