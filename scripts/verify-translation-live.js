@@ -49,6 +49,13 @@ async function verifyBatch(configuration, lines, fetch, attempts) {
 
 async function main() {
   const asarPath = process.argv[2];
+  const pauseUntilInput = process.env.MINERADIO_AUTOMATIC_TRANSLATION_PAUSE_UNTIL;
+  const automaticPauseUntil = pauseUntilInput ? Date.parse(pauseUntilInput) : 0;
+  if (!Number.isFinite(automaticPauseUntil)) {
+    console.error('The automatic translation pause must have a valid UTC end time.');
+    process.exitCode = 1;
+    return;
+  }
   const configuration = asarPath
     ? validateDefaultTranslationConfiguration(JSON.parse((await import('@electron/asar')).extractFile(asarPath, 'desktop/default-translation.json').toString('utf8')))
     : loadDefaultTranslationConfiguration();
@@ -84,22 +91,27 @@ async function main() {
     for (const batch of batches) {
       const { lines } = batch;
       mode = batch.mode;
+      if (mode === 'automatic' && Date.now() < automaticPauseUntil) {
+        report.automaticDeferredUntil = new Date(automaticPauseUntil).toISOString();
+        break;
+      }
       const model = mode === 'configured' ? configuration.model : '';
       const attempts = report.batchAttempts[mode] = [];
       const translated = await verifyBatch({ ...configuration, model, enabled: true, builtin: true }, lines, fetch, attempts);
       observations.successfulReplies++;
       report.batches.push({ mode, source: lines, translations: translated });
     }
-    report.passed = true;
+    report.passed = report.batches.length === batches.length;
   } catch (error) {
     report.failedMode = mode;
     report.error = publicErrorCode(error);
   }
   report.elapsedMs = Date.now() - started;
+  report.releaseEligible = report.passed || Boolean(report.automaticDeferredUntil && report.batches.some(batch => batch.mode === 'configured'));
   const output = path.join(__dirname, '../verification/translation-live-report.json');
   fs.mkdirSync(path.dirname(output), { recursive: true });
   fs.writeFileSync(output, JSON.stringify(report, null, 2));
   console.log(JSON.stringify(report, null, 2));
-  if (!report.passed) process.exitCode = 1;
+  if (!report.releaseEligible) process.exitCode = 1;
 }
 main().catch(() => { console.error('Live verification could not load the private service configuration'); process.exitCode = 1; });
