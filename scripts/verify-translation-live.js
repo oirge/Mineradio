@@ -28,8 +28,14 @@ async function main() {
     }
   };
   const batches = [
-    { mode: 'configured', lines: ['The morning sun shines through my window.', 'I walk beside the river.', 'I hope to see you again.'] },
-    { mode: 'automatic', lines: ['星が静かに輝いている。', '君と歩いた道を覚えている。', '明日もまた会いましょう。'] },
+    { mode: 'configured', lines: [
+      'The morning sun shines through my window.', 'I walk beside the river.', 'I hope to see you again.',
+      'A lantern stands beside the door.', 'The wind carries autumn leaves.', 'Your letter is still on the table.',
+    ] },
+    { mode: 'automatic', lines: [
+      '窓から朝の光が差し込む。', '最後の電車はもう出てしまった。', '川のそばで君を待っている。',
+      '星が静かに輝いている。', 'あの夏の日を忘れない。', '明日もまた会いましょう。',
+    ] },
   ];
   const started = Date.now();
   const report = { realExternalService: true, automaticModelSelection: true, passed: false, observations, batches: [] };

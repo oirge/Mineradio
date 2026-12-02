@@ -165,6 +165,34 @@ test('a stalled configured model yields to an available model and later requests
   await requestTranslation(config, messages, { fetch });
   assert.deepEqual(calls, [config.model, 'catalog', 'another-model', 'another-model']);
 });
+test('cold automatic discovery starts a later candidate while earlier models are still slow', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const config = { ...configuration, model: '', revision: 112 };
+  const modelIds = ['first', 'second', 'third', 'available', 'unused'];
+  const firstStarted = Promise.withResolvers();
+  const models = [];
+  const controller = new AbortController();
+  const pending = requestTranslation(config, messages, { signal: controller.signal, fetch: async (_url, options) => {
+    if (options.method === 'GET') return Response.json({ data: modelIds.map(id => ({ id })) });
+    const { model } = JSON.parse(options.body);
+    models.push(model);
+    if (model === 'available') return response();
+    firstStarted.resolve();
+    return new Promise((_, reject) => options.signal.addEventListener('abort', () => reject(options.signal.reason), { once: true }));
+  } });
+  try {
+    await firstStarted.promise;
+    for (let i = 0; i < 3; i++) {
+      t.mock.timers.tick(4000);
+      await new Promise(resolve => setImmediate(resolve));
+    }
+    assert.deepEqual(models, modelIds.slice(0, 4));
+    assert.equal((await pending).data.choices[0].message.content, '1. 测试译文');
+  } finally {
+    controller.abort();
+    await pending.catch(() => {});
+  }
+});
 test('retrying after the translation deadline reaches untried advertised models first', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const config = { ...configuration, model: '', revision: 111 };
@@ -180,13 +208,13 @@ test('retrying after the translation deadline reaches untried advertised models 
     if (model === 'available-model') return response('1. 河水流淌。');
     return new Promise((_, reject) => options.signal.addEventListener('abort', () => reject(options.signal.reason), { once: true }));
   };
-  const options = { fetch, lyricLines, timeoutMs: 15000 };
+  const options = { fetch, lyricLines, timeoutMs: 7000 };
   const prompt = buildMessages(lyricLines);
   const first = requestTranslation(config, prompt, options);
   assert.equal(await starts[0].promise, 'stalled-first');
-  t.mock.timers.tick(8000);
+  t.mock.timers.tick(4000);
   assert.equal(await starts[1].promise, 'stalled-second');
-  t.mock.timers.tick(7000);
+  t.mock.timers.tick(3000);
   await assert.rejects(first, { code: 'UPSTREAM_TIMEOUT' });
 
   const controller = new AbortController();

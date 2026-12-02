@@ -9,6 +9,7 @@ const TRANSLATION_RESPONSE_MAX_BYTES = 400000;
 const TRANSLATION_TIMEOUT_MS = 45000;
 const MODEL_FALLBACK_DELAY_MS = 8000;
 const CACHED_MODEL_FALLBACK_DELAY_MS = 20000;
+const DISCOVERY_FALLBACK_INTERVAL_MS = 4000;
 const DISCOVERED_MODEL_TIMEOUT_MS = 25000;
 const MAX_REMEMBERED_SOURCES = 16;
 const RECENT_ATTEMPTS_TTL_MS = 120000;
@@ -216,11 +217,17 @@ async function requestTranslation(configuration, messages, options = {}) {
   }
 
   try {
-    // Let the preferred or first advertised model respond before starting a second worker.
-    const primary = tryModels();
-    const fallbackDelay = cachedModel && !attemptOrder.has(cachedModel) ? CACHED_MODEL_FALLBACK_DELAY_MS : MODEL_FALLBACK_DELAY_MS;
-    const headStart = await Promise.race([primary, timers.setTimeout(fallbackDelay, null, { signal: controller.signal })]);
-    const { model, result } = headStart || await Promise.any([primary, tryModels()]);
+    const recentlyWorking = cachedModel && !attemptOrder.has(cachedModel);
+    const firstFallbackDelay = preferred.length ? MODEL_FALLBACK_DELAY_MS : DISCOVERY_FALLBACK_INTERVAL_MS;
+    const fallbackDelays = recentlyWorking ? [CACHED_MODEL_FALLBACK_DELAY_MS]
+      : [firstFallbackDelay, DISCOVERY_FALLBACK_INTERVAL_MS, DISCOVERY_FALLBACK_INTERVAL_MS];
+    // Try slow sources gradually and stop launching candidates as soon as a reply is usable.
+    let selection = tryModels();
+    for (const delay of fallbackDelays) {
+      if (await Promise.race([selection, timers.setTimeout(delay, null, { signal: controller.signal })])) break;
+      selection = Promise.any([selection, tryModels()]);
+    }
+    const { model, result } = await selection;
     if (controller.signal.aborted) throw selectionError();
     if (model) rememberForSource(workingModels, cacheKey, { model, expires: Date.now() + 10 * 60 * 1000 });
     recentModelAttempts.delete(cacheKey);
