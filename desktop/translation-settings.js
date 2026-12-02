@@ -56,8 +56,8 @@ function createTranslationSettingsStore({ userDataPath, safeStorage, fileSystem 
   function get() {
     load();
     const effective = configuration();
-    return { ...settings, hasApiKey: !!(apiKey || encryptedApiKey), configured: !!(settings.endpoint && settings.model && !keyUnavailable), keyPersistent, keyUnavailable,
-      defaultAvailable: !!defaultConfiguration, translationReady: !!(effective.enabled && effective.endpoint && effective.model && !effective.keyUnavailable) };
+    return { ...settings, hasApiKey: !!(apiKey || encryptedApiKey), configured: !!(settings.endpoint && !keyUnavailable), keyPersistent, keyUnavailable,
+      defaultAvailable: !!defaultConfiguration, translationReady: !!(effective.enabled && effective.endpoint && !effective.keyUnavailable) };
   }
   function configuration() {
     load();
@@ -70,7 +70,7 @@ function createTranslationSettingsStore({ userDataPath, safeStorage, fileSystem 
     const endpoint = normalizeTranslationEndpoint(input.endpoint);
     const model = String(input.model || '').trim();
     if (model.length > 200 || /[\x00-\x1f\x7f]/.test(model)) throw new Error('模型名称无效');
-    if (input.enabled === true && (endpoint || model) && (!endpoint || !model)) throw new Error('启用翻译前请填写接口地址和模型名称');
+    if (input.enabled === true && model && !endpoint) throw new Error('启用翻译前请填写接口地址');
     let nextKey = apiKey;
     if (input.clearApiKey === true) nextKey = '';
     else if (input.apiKey != null && input.apiKey !== '') {
@@ -83,7 +83,7 @@ function createTranslationSettingsStore({ userDataPath, safeStorage, fileSystem 
       try { encrypted = safeStorage.encryptString(nextKey).toString('base64'); persistent = true; }
       catch (_) { /* Preserve the key in memory only if OS encryption is unavailable. */ }
     }
-    const next = { endpoint, model, enabled: input.enabled === true && !!(endpoint && model), revision: settings.revision + 1 };
+    const next = { endpoint, model, enabled: input.enabled === true && !!endpoint, revision: settings.revision + 1 };
     fileSystem.mkdirSync(userDataPath, { recursive: true });
     const tempPath = filePath + '.' + process.pid + '.tmp';
     try {

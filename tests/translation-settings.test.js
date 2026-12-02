@@ -16,6 +16,14 @@ const encryptedStorage = { isEncryptionAvailable: () => true,
   encryptString: value => Buffer.from('encrypted:' + [...value].reverse().join('')),
   decryptString: value => [...value.toString().slice('encrypted:'.length)].reverse().join('') };
 const savedInput = { endpoint: 'https://translation.invalid/v1', model: 'user-model', enabled: true, apiKey: 'synthetic-test-credential' };
+test('an endpoint with an empty model enables automatic model selection and survives reload', () => {
+  const root = directory();
+  const store = createTranslationSettingsStore({ userDataPath: root, safeStorage: encryptedStorage });
+  const result = store.save({ ...savedInput, model: '' });
+  assert.equal(result.enabled, true); assert.equal(result.configured, true); assert.equal(result.translationReady, true);
+  const restored = createTranslationSettingsStore({ userDataPath: root, safeStorage: encryptedStorage });
+  assert.equal(restored.get().translationReady, true); assert.equal(restored.configuration().model, '');
+});
 test('translation starts unconfigured and never returns credentials', () => {
   const store = createTranslationSettingsStore({ userDataPath: directory(), safeStorage: encryptedStorage });
   assert.deepEqual(store.get(), { endpoint: '', model: '', enabled: false, revision: 0, hasApiKey: false, configured: false, keyPersistent: false, keyUnavailable: false, defaultAvailable: false, translationReady: false });

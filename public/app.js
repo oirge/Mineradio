@@ -2130,7 +2130,7 @@ var smoothWheelScrollBound = false;
 var coverProcessToken = 0, aiDepthPipeline = null, aiDepthReady = false, aiDepthBusy = false, aiDepthFailUntil = 0;
 var coverDepthCache = Object.create(null), coverDepthCacheKeys = [], coverDepthCacheKeysHead = 0;
 var aiDepthLastRunAt = 0, aiDepthMinGapMs = 18000;
-var APP_VERSION = '2.8.5';
+var APP_VERSION = '2.8.6';
 var updatePreviewState = {
   visible: true,
   open: false,
@@ -2183,12 +2183,11 @@ var updatePreviewState = {
   lastContentSignature: '',
   lastClassSignature: '',
   lastProgressSignature: '',
-  hero: '加快 Windows 启动、曲库恢复和 Folia 首屏。',
+  hero: '修复静音恢复音量，翻译自动选择可用模型。',
   notes: [
-    '加快 Windows 打开主窗口和首页的速度，按需恢复已保存的设置。',
-    '加快已索引本地曲库的恢复，尤其是分布在多个文件夹的大曲库。',
-    '减少记住 Folia 时的重复界面初始化，更快进入歌词页。',
-    'DIY 设置面板在首次展开时准备液态玻璃效果，减少启动时的绘制开销。'
+    '修复低音量静音后再次按热键恢复成旧音量的问题。',
+    '翻译模型不可用时自动尝试接口中的其他模型，不限制模型名称。',
+    '自定义翻译源的模型名称可留空，由接口自动选择可用模型。'
   ]
 };
 function readSavedVolume() {
@@ -2425,7 +2424,7 @@ function toggleDiyMode() {
   }
 }
 var targetVolume = readSavedVolume();
-var lastNonZeroVolume = targetVolume > 0.01 ? targetVolume : 0.8;
+var lastNonZeroVolume = targetVolume > 0 ? targetVolume : 0.8;
 var volumeWheelStep = readVolumeWheelStep();
 var volumeCloseTimer = null;
 var volumePersistenceState = { timer: 0, pendingValue: '', lastValue: String(targetVolume) };
@@ -27257,7 +27256,7 @@ function updateVolumeUi() {
   if (state.slider && (!isFinite(sliderValue) || Math.abs(sliderValue - targetVolume) > 0.001)) state.slider.value = targetVolume;
   if (state.value && state.lastPercent !== pct) state.value.textContent = pct + '%';
   state.lastPercent = pct;
-  var muted = targetVolume <= 0.01;
+  var muted = targetVolume <= 0;
   if (state.wrap && state.lastMuted !== muted) state.wrap.classList.toggle('muted', muted);
   state.lastMuted = muted;
   var iconLevel = muted ? 'muted' : (targetVolume < 0.45 ? 'low' : 'high');
@@ -27275,7 +27274,7 @@ function setVolume(value, silent) {
   var next = Math.max(0, Math.min(1, Number(value) || 0));
   var changed = Math.abs(next - targetVolume) > 0.0001;
   targetVolume = next;
-  if (next > 0.01) lastNonZeroVolume = next;
+  if (next > 0) lastNonZeroVolume = next;
   if (changed) scheduleVolumePreference(next);
   applyVolumeToAudio();
   updateVolumeUi();
@@ -27889,7 +27888,7 @@ function toggleVolumePanel(e) {
 }
 
 function toggleMute() {
-  setVolume(targetVolume > 0.01 ? 0 : (lastNonZeroVolume || 0.8));
+  setVolume(targetVolume > 0 ? 0 : (lastNonZeroVolume || 0.8));
 }
 
 function bindVolumeControls() {
