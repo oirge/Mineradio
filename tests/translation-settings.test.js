@@ -75,18 +75,21 @@ test('local endpoints work without keys and invalid saves preserve the prior con
 });
 
 test('private defaults translate without disclosing or persisting service configuration', () => {
-  const root = directory(), defaultConfiguration = { endpoint: 'https://private-default.invalid/v1/chat/completions', model: 'private-model', apiKey: 'private-synthetic-key' };
+  const root = directory(), defaultConfiguration = { endpoint: 'https://private-default.invalid/v1/chat/completions', model: 'private-model',
+    apiKey: 'private-synthetic-key', preferredModel: 'private-preferred-model' };
   const store = createTranslationSettingsStore({ userDataPath: root, safeStorage: encryptedStorage, defaultConfiguration });
   const snapshot = store.get();
   assert.equal(snapshot.translationReady, true); assert.equal(snapshot.defaultAvailable, true);
   assert.equal(snapshot.endpoint, ''); assert.equal(snapshot.model, ''); assert.equal(snapshot.hasApiKey, false);
   for (const value of Object.values(defaultConfiguration)) assert.ok(!JSON.stringify(snapshot).includes(value));
   assert.equal(store.configuration().apiKey, defaultConfiguration.apiKey);
+  assert.equal(store.configuration().preferredModel, defaultConfiguration.preferredModel);
   store.save({ endpoint: '', model: '', enabled: true });
   const disk = fs.readFileSync(path.join(root, 'translation-settings.json'), 'utf8');
   for (const value of Object.values(defaultConfiguration)) assert.ok(!disk.includes(value));
   store.save(savedInput);
   assert.equal(store.configuration().model, savedInput.model); assert.equal(store.configuration().builtin, undefined);
+  assert.equal(store.configuration().preferredModel, undefined);
   store.save({ ...savedInput, enabled: false, apiKey: '' });
   assert.equal(store.configuration().builtin, true);
   assert.equal(store.get().model, savedInput.model, 'Custom inputs remain available when the default is active');

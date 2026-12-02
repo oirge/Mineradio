@@ -107,6 +107,7 @@ jobs:
       - name: Prepare private default translation configuration
         env:
           MINERADIO_DEFAULT_TRANSLATION_CONFIG: ${{ secrets.MINERADIO_DEFAULT_TRANSLATION_CONFIG }}
+          MINERADIO_DEFAULT_TRANSLATION_PREFERRED_MODEL: ${{ secrets.MINERADIO_DEFAULT_TRANSLATION_PREFERRED_MODEL }}
         run: |
           node scripts/write-default-translation.js
           if ($LASTEXITCODE -ne 0) { throw 'Private translation configuration is missing or invalid' }

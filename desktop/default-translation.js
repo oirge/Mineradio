@@ -13,7 +13,12 @@ function validateDefaultTranslationConfiguration(value) {
   if (!endpoint || !model || model.length > 200 || !apiKey || apiKey.length > 8192 || /[\x00-\x1f\x7f]/.test(model + apiKey)) {
     throw new Error('Incomplete private translation configuration');
   }
-  return Object.freeze({ endpoint, model, apiKey });
+  const preferredModel = value.preferredModel == null ? '' : value.preferredModel;
+  if (typeof preferredModel !== 'string' || preferredModel.length > 200 || /[\x00-\x1f\x7f]/.test(preferredModel)) {
+    throw new Error('Invalid private translation model preference');
+  }
+  const preference = preferredModel.trim();
+  return Object.freeze({ endpoint, model, apiKey, ...(preference && { preferredModel: preference }) });
 }
 function loadDefaultTranslationConfiguration(filePath = path.join(__dirname, 'default-translation.json')) {
   try {
