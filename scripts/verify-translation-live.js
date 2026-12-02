@@ -3,6 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { requestTranslation } = require('../desktop/translation-client');
+const { buildMessages } = require('../public/lyric-translation-result');
 const { validateDefaultTranslationConfiguration, loadDefaultTranslationConfiguration } = require('../desktop/default-translation');
 const { fetchWithSystemCertificateAuthorities } = require('../desktop/system-certificate-authorities');
 
@@ -38,18 +39,13 @@ async function main() {
       const { lines } = batch;
       mode = batch.mode;
       const model = mode === 'configured' ? configuration.model : '';
-      const result = await requestTranslation({ ...configuration, model, enabled: true, builtin: true }, [
-        { role: 'system', content: 'Translate each numbered line into Simplified Chinese. Return only the same numbered lines. Do not include the source text or explanations.' },
-        { role: 'user', content: lines.map((line, index) => (index + 1) + '. ' + line).join('\n') },
-      ], { fetch });
-      const content = result.data.choices[0].message.content;
-      const translated = lines.map((line, index) => {
-        const match = content.match(new RegExp('(?:^|\\n)\\s*' + (index + 1) + '[.、:：)）]\\s*(.+)'));
-        if (!match || !/[\u4e00-\u9fff]/.test(match[1]) || /[\u3040-\u30ff]/.test(match[1]) || match[1].trim() === line) {
-          throw new Error('A numbered Chinese translation is missing');
-        }
-        return match[1].trim();
-      });
+      const lyricLines = lines.map(text => ({ text, target: 'Simplified Chinese' }));
+      const result = await requestTranslation({ ...configuration, model, enabled: true, builtin: true },
+        buildMessages(lyricLines), { fetch, lyricLines });
+      const translated = result.translations;
+      if (translated.length !== lines.length || translated.some(line => !line || /[\u3040-\u30ff]/.test(line))) {
+        throw new Error('A numbered Chinese translation is missing');
+      }
       observations.successfulReplies++;
       report.batches.push({ mode, source: lines, translations: translated });
     }

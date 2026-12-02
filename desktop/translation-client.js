@@ -3,6 +3,7 @@
 const { fetchWithSystemCertificateAuthorities } = require('./system-certificate-authorities');
 const { createHash } = require('node:crypto');
 const timers = require('node:timers/promises');
+const { parseLines, normalizeLine } = require('../public/lyric-translation-result');
 
 const TRANSLATION_RESPONSE_MAX_BYTES = 400000;
 const TRANSLATION_TIMEOUT_MS = 45000;
@@ -128,7 +129,9 @@ async function requestTranslation(configuration, messages, options = {}) {
   const cachedModel = cached?.expires > Date.now() ? cached.model : null;
   const preferred = [...new Set([cachedModel, configuration.model].filter(Boolean))];
   const startingModels = new Set(preferred);
-  let discovery, discoveryError, lastError, fatalError;
+  const lyrics = options.lyricLines;
+  const collected = lyrics ? Array(lyrics.length).fill('') : null;
+  let discovery, discoveryError, lastError, fatalError, partialStatus;
   const findModels = () => discoverTranslationModels(configuration, options.fetch || fetchWithSystemCertificateAuthorities, controller.signal)
     .then(models => [...new Set(models)].filter(model => !startingModels.has(model)))
     .catch(error => {
@@ -141,6 +144,19 @@ async function requestTranslation(configuration, messages, options = {}) {
     if (fatalError) return fatalError;
     if (controller.signal.aborted) return translationError('UPSTREAM_TIMEOUT', '翻译服务请求超时或已取消', 502, true);
     return lastError || discoveryError || translationError('UPSTREAM_NO_AVAILABLE_MODEL', '接口没有可用于翻译的模型，请检查模型权限或稍后重试', 502, true);
+  }
+
+  function acceptModelReply(model, result) {
+    if (!lyrics) return { model, result };
+    const content = result.data.choices[0].message.content;
+    const translations = parseLines(content, lyrics.length).map((line, index) => normalizeLine(line, lyrics[index]));
+    if (translations.every(Boolean)) return { model, result: { status: result.status, translations } };
+    translations.forEach((line, index) => {
+      if (!collected[index] && line) collected[index] = line;
+    });
+    if (translations.some(Boolean)) partialStatus = result.status;
+    if (collected.every(Boolean)) return { model: null, result: { status: result.status, translations: collected } };
+    throw translationError('INVALID_TRANSLATION', '译文为空、重复原文或语言不匹配', 502, true);
   }
 
   async function tryModels() {
@@ -157,12 +173,15 @@ async function requestTranslation(configuration, messages, options = {}) {
       const candidate = { ...configuration, model };
       const attempt = { ...options, signal: controller.signal, timeoutMs: modelTimeoutMs };
       try {
+        let result;
         try {
-          return { model, result: await requestTranslationModel(candidate, messages, attempt) };
+          result = await requestTranslationModel(candidate, messages, attempt);
         } catch (error) {
           if (!['UPSTREAM_HTTP_400', 'UPSTREAM_HTTP_422'].includes(error.code)) throw error;
-          return { model, result: await requestTranslationModel(candidate, messages, { ...attempt, omitTemperature: true }) };
+          result = await requestTranslationModel(candidate, messages, { ...attempt, omitTemperature: true });
         }
+        if (controller.signal.aborted) break;
+        return acceptModelReply(model, result);
       } catch (error) {
         if (controller.signal.aborted) break;
         if (model === cached?.model && workingModels.get(cacheKey) === cached) workingModels.delete(cacheKey);
@@ -183,11 +202,16 @@ async function requestTranslation(configuration, messages, options = {}) {
     const headStart = await Promise.race([primary, timers.setTimeout(fallbackDelay, null, { signal: controller.signal })]);
     const { model, result } = headStart || await Promise.any([primary, tryModels()]);
     if (controller.signal.aborted) throw selectionError();
-    workingModels.delete(cacheKey);
-    workingModels.set(cacheKey, { model, expires: Date.now() + 10 * 60 * 1000 });
-    if (workingModels.size > 16) workingModels.delete(workingModels.keys().next().value);
+    if (model) {
+      workingModels.delete(cacheKey);
+      workingModels.set(cacheKey, { model, expires: Date.now() + 10 * 60 * 1000 });
+      if (workingModels.size > 16) workingModels.delete(workingModels.keys().next().value);
+    }
     return result;
   } catch (_) {
+    if (partialStatus !== undefined && !fatalError && !options.signal?.aborted) {
+      return { status: partialStatus, translations: collected };
+    }
     const error = selectionError();
     error.message = redactTranslationMessage(error.message, configuration);
     throw error;

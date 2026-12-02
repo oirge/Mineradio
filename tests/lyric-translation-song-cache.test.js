@@ -6,6 +6,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const MineradioLyricTranslationResult = require('../public/lyric-translation-result');
 const root = path.join(__dirname, '..');
 const appSource = fs.readFileSync(path.join(root, 'public', 'app.js'), 'utf8');
 const appStart = appSource.indexOf('var LYRIC_LLM_TRANSLATE_STORE_KEY =');
@@ -26,7 +27,7 @@ function client(options = {}) {
   const puts = [];
   const store = Object.assign(Object.create(null), options.store || {});
   const scope = {
-    console: { warn() {} }, AbortController,
+    console: { warn() {} }, AbortController, MineradioLyricTranslationResult,
     setTimeout: (fn, ms) => { const id = ++sequence; timers.set(id, { fn, ms }); return id; },
     clearTimeout: id => timers.delete(id),
     document: { getElementById: () => null },

@@ -6,6 +6,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const MineradioLyricTranslationResult = require('../public/lyric-translation-result');
 
 const appPath = process.env.APP_JS_PATH || path.join(__dirname, '..', 'public', 'app.js');
 const source = fs.readFileSync(appPath, 'utf8');
@@ -40,7 +41,7 @@ function client(options = {}) {
   const chip = { classList: classList() };
   const label = { textContent: '' };
   const scope = {
-    console: { warn() {} }, AbortController,
+    console: { warn() {} }, AbortController, MineradioLyricTranslationResult,
     setTimeout(fn, ms) {
       const id = ++sequence;
       timers.set(id, { fn, due: now + ms });

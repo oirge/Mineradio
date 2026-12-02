@@ -50,6 +50,7 @@ function resolveRuntimeAppRoots() {
 const { writableRoot: APP_ROOT, resourceRoot: RESOURCE_ROOT } = resolveRuntimeAppRoots();
 const { authorizeApiMutation } = require(path.join(RESOURCE_ROOT, 'desktop', 'api-session-authorization'));
 const { requestTranslation } = require(path.join(RESOURCE_ROOT, 'desktop', 'translation-client'));
+const { buildMessages: buildLyricTranslationMessages } = require(path.join(RESOURCE_ROOT, 'public', 'lyric-translation-result'));
 const { listenOnLoopback } = require(path.join(RESOURCE_ROOT, 'desktop', 'local-server-listener'));
 const { ensureSystemCertificateAuthorities, fetchWithSystemCertificateAuthorities } = require(path.join(RESOURCE_ROOT, 'desktop', 'system-certificate-authorities'));
 let apiSessionToken = '';
@@ -2984,14 +2985,24 @@ async function handleLyricTranslateRequest(req, res) {
     if (body.provider && body.provider !== 'llm') {
       sendJSON(res, { ok: false, error: 'INVALID_TRANSLATION_PROVIDER', retryable: false }, 400); return;
     }
-    const messages = Array.isArray(body.messages) ? body.messages : null;
-    if (!messages || !messages.length || messages.length > 8
+    const lyricLines = body.lyricLines;
+    if (lyricLines !== undefined && (!Array.isArray(lyricLines) || !lyricLines.length || lyricLines.length > 6
+        || lyricLines.some(line => !line || typeof line.text !== 'string' || !line.text.trim()
+          || typeof line.target !== 'string' || !line.target.trim() || line.target.length > 24))) {
+      sendJSON(res, { ok: false, error: 'INVALID_LYRIC_LINES', retryable: false }, 400); return;
+    }
+    const messages = lyricLines ? buildLyricTranslationMessages(lyricLines) : body.messages;
+    if (!Array.isArray(messages) || !messages.length || messages.length > 8
         || messages.some(message => !message || typeof message.content !== 'string' || !['system', 'user', 'assistant'].includes(message.role))
         || Buffer.byteLength(JSON.stringify(messages), 'utf8') > 64000) {
       sendJSON(res, { ok: false, error: 'MESSAGES_REQUIRED', retryable: false }, 400); return;
     }
     const temperature = Number.isFinite(Number(body.temperature)) ? Math.max(0, Math.min(2, Number(body.temperature))) : 0.1;
-    const result = await requestTranslation(configuration, messages, { signal: controller.signal, temperature });
+    const result = await requestTranslation(configuration, messages, { signal: controller.signal, temperature, lyricLines });
+    if (result.translations) {
+      if (!res.destroyed) sendJSON(res, { ok: true, status: result.status, translations: result.translations, revision: configuration.revision });
+      return;
+    }
     const responseBody = configuration.builtin ? JSON.stringify({ choices: (result.data.choices || []).map(choice => ({
       message: { content: choice && choice.message && choice.message.content || '' }
     })) }) : result.text;
