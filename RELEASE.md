@@ -1,7 +1,11 @@
 # v2.8.7 歌词翻译与模型切换修复
 
 - 按目标语言分批，使用逐行校验结果选择模型。保留可用的部分译文，超时后优先尝试还没轮到的模型，按接口返回的等待时间重试。
-- Windows 发布验收使用生产安装包的配置，覆盖默认配置的六行英译中与留空选型的六行日译中。首次构建的英译中全部通过，留空选型收到约 19.5 小时的限流等待时间。发布批次按该时间暂停留空真接口复测，继续以默认源真实译文和自动选型回归作为验收条件。
+- 本地 Node 回归 1813 项通过、0 失败、1 项可选跳过，翻译设置浏览器检查 7 项通过。云端原生翻译布局、视频导出以及发布流程中的 48 项模型选型和重试测试通过。PR 的完整 Verify 在液态玻璃专项失败。[原生翻译布局](https://github.com/oirge/Mineradio/actions/runs/46839879201) · [视频导出](https://github.com/oirge/Mineradio/actions/runs/46839878970) · [PR Verify](https://github.com/oirge/Mineradio/actions/runs/46839878966)
+- 首次构建以生产安装包的默认配置实际完成六行英译中。留空选型的六行日译中收到 HTTP 429，接口给出约 19.5 小时等待时间。正式构建再次完成默认配置六行英译中，并依据接口等待时间暂缓留空模式真接口复测。两次候选的生产代码一致。[首次实测](https://github.com/oirge/Mineradio/actions/runs/46838470918) · [正式 Windows 构建](https://github.com/oirge/Mineradio/actions/runs/46839870854)
+- 发行标签指向 `38e788b7df7b8359af811e7c6a5230af531aab0b`，annotated tag 对象为 `0ea43d57`。PR #207 合并为 `029ac455951ed338e511d669cf8cf619c7f0140c`，与标签文件树一致。[PR #207](https://github.com/oirge/Mineradio/pull/207)
+- v2.8.7 于北京时间 2026-12-02 16:22:55 公开并设为最新版，Release ID 为 `465998363`。四项发布文件已完整回下载，SHA-256 和大小与 GitHub 元数据及清单一致，安装包 SHA-512 与 `latest.yml` 一致。安装包大小为 `122580250` 字节，FileVersion 和 ProductVersion 均为 `2.8.7`，SHA-256 为 `3a3b5e6725d57ab87af5e3fb8d480c2234d0a7af83aa1737e9e2e3f22db3d4b0`。只读解包核对了翻译模块和本地代理源码。[公开发布页](https://github.com/oirge/Mineradio/releases/tag/v2.8.7)
+- 匿名 Latest API 与公开更新清单校验通过。隔离运行 v2.8.6 的更新服务，成功检测到 v2.8.7、正确的安装包和三条更新说明。验证报告位于 `verification/release-v2.8.7/`。
 
 # v2.8.6 静音音量与翻译可用性修复
 
