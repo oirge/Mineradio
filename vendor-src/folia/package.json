@@ -220,7 +220,7 @@
     "mediabunny": "1.65.1",
     "music-metadata": "^11.16.1",
     "onnxruntime-node": "^1.30.0",
-    "ws": "^8.21.3"
+    "ws": "^8.23.1"
   },
   "devDependencies": {
     "@applemusic-like-lyrics/ttml": "^1.0.1",
@@ -277,6 +277,10 @@
     "zustand": "^5.0.15"
   },
   "overrides": {
+    "cross-spawn@7": "7.1.2",
+    "tar": "8.0.5",
+    "ws@7": "7.5.14",
+    "ws@8": "$ws",
     "basic-ftp": "6.2.6",
     "undici@6": "6.29.1",
     "undici@7": "7.30.1",
