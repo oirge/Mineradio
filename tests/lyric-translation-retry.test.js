@@ -104,12 +104,13 @@ test('invalid response language is retried, never cached as empty or reported co
 });
 
 test('partial result retries only missing numbered lines without shifting translations', async () => {
-  const c = client({ lines: ['第一行', '第二行', '第三行'], reply: (_, n) => n === 1 ? reply('1. First line.\n3. Third line.') : reply('1. Second line.') });
+  const c = client({ lines: ['第一行', '第二行', '第三行'], reply: (_, n) => n === 1
+    ? { ...reply('1. First line.\n3. Third line.'), retryAfterMs: 11000 } : reply('1. Second line.') });
   await c.start();
   assert.equal(c.scope.lyricsLines[0].translation, 'First line.');
   assert.equal(c.scope.lyricsLines[1].translation, undefined);
   assert.equal(c.scope.lyricsLines[2].translation, 'Third line.');
-  await c.fire(2000); await c.finish();
+  await c.fire(11000); await c.finish();
   assert.deepEqual(c.requests[1].data.lyricLines, [{ text: '第二行', target: 'English' }]);
   assert.equal(c.scope.lyricLlmTranslateState.done, 3);
 });

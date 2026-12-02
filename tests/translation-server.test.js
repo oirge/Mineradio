@@ -43,9 +43,31 @@ test('oversized declared response is cancelled without reading the body', async 
 });
 test('upstream errors redact credentials and URLs while preserving retry information', async () => {
   await assert.rejects(requestTranslation(configuration, messages, { fetch: async () => new Response(JSON.stringify({ error: { message: 'Failed ' + configuration.apiKey + ' ' + configuration.endpoint } }), { status: 429, headers: { 'retry-after': '5' } }) }), error => {
-    assert.equal(error.code, 'UPSTREAM_HTTP_429'); assert.equal(error.retryAfterMs, 5000); assert.equal(error.retryable, true);
+    assert.equal(error.code, 'UPSTREAM_HTTP_429'); assert.ok(error.retryAfterMs > 0 && error.retryAfterMs <= 5000); assert.equal(error.retryable, true);
     assert.ok(!error.message.includes(configuration.apiKey)); assert.ok(!error.message.includes(configuration.endpoint)); return true;
   });
+});
+test('upstream backoff prevents dispatching extra models even for a plain-text error', async () => {
+  const config = { ...configuration, revision: 113 };
+  for (const status of [429, 503]) {
+    let calls = 0;
+    await assert.rejects(requestTranslation(config, messages, { fetch: async () => {
+      calls++;
+      return new Response('Provider is busy', { status, headers: { 'retry-after': '11' } });
+    } }), error => error.status === status && error.retryable && error.retryAfterMs > 0 && error.retryAfterMs <= 11000);
+    assert.equal(calls, 1);
+  }
+});
+test('a single model rate limit without a waiting period still allows another model to translate', async () => {
+  const config = { ...configuration, revision: 114 };
+  const calls = [];
+  await requestTranslation(config, messages, { fetch: async (_url, options) => {
+    calls.push(options.method);
+    if (options.method === 'GET') return Response.json({ data: [{ id: 'available-model' }] });
+    const { model } = JSON.parse(options.body);
+    return model === config.model ? new Response('Model throttled', { status: 429 }) : response();
+  } });
+  assert.deepEqual(calls, ['POST', 'GET', 'POST']);
 });
 test('deadline and client disconnect abort the actual request', async () => {
   const blockedFetch = (_url, options) => new Promise((_resolve, reject) => options.signal.addEventListener('abort', () => reject(Object.assign(new Error('cancel'), { name: 'AbortError' })), { once: true }));
@@ -264,7 +286,7 @@ test('partially correct replies can fill separate lines without shifting their p
   });
   assert.deepEqual(result.translations, ['第一行。', '第二行。', '第三行。']);
 });
-test('keeps the verified lines when no model can finish the rest of a lyric batch', async () => {
+test('keeps verified lines and the retry delay when the next model is throttled', async () => {
   const lyricLines = [
     { text: 'First lyric.', target: 'Simplified Chinese' },
     { text: 'Second lyric.', target: 'Simplified Chinese' },
@@ -272,9 +294,14 @@ test('keeps the verified lines when no model can finish the rest of a lyric batc
   const config = { ...configuration, revision: 110 };
   const result = await requestTranslation(config, buildMessages(lyricLines), {
     lyricLines,
-    fetch: async (_url, options) => options.method === 'GET' ? Response.json({ data: [] }) : response('2. 第二行。'),
+    fetch: async (_url, options) => {
+      if (options.method === 'GET') return Response.json({ data: [{ id: 'second-model' }] });
+      return JSON.parse(options.body).model === config.model ? response('2. 第二行。')
+        : new Response('Provider is busy', { status: 429, headers: { 'retry-after': '11' } });
+    },
   });
   assert.deepEqual(result.translations, ['', '第二行。']);
+  assert.ok(result.retryAfterMs > 0 && result.retryAfterMs <= 11000);
 });
 function serverHarness(provider = () => configuration) {
   const source = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');

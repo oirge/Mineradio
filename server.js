@@ -3000,7 +3000,8 @@ async function handleLyricTranslateRequest(req, res) {
     const temperature = Number.isFinite(Number(body.temperature)) ? Math.max(0, Math.min(2, Number(body.temperature))) : 0.1;
     const result = await requestTranslation(configuration, messages, { signal: controller.signal, temperature, lyricLines });
     if (result.translations) {
-      if (!res.destroyed) sendJSON(res, { ok: true, status: result.status, translations: result.translations, revision: configuration.revision });
+      if (!res.destroyed) sendJSON(res, { ok: true, status: result.status, translations: result.translations,
+        retryAfterMs: result.retryAfterMs, revision: configuration.revision });
       return;
     }
     const responseBody = configuration.builtin ? JSON.stringify({ choices: (result.data.choices || []).map(choice => ({

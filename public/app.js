@@ -12065,7 +12065,9 @@ function runLyricLlmTranslation(pending, token) {
     persistLyricLlmTranslateCache();
     bumpStageLyricRows();
     if (missing.length) {
-      var error = lyricTranslationRequestError({ code: 'INVALID_TRANSLATION', message: '译文为空、重复原文或语言不匹配' });
+      var error = lyricTranslationRequestError({
+        code: 'INVALID_TRANSLATION', message: '译文为空、重复原文或语言不匹配', retryAfterMs: data.retryAfterMs
+      });
       retryOrFallback(missing, attempt, provider, error);
       return;
     }
