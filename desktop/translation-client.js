@@ -144,11 +144,12 @@ async function requestTranslation(configuration, messages, options = {}) {
     timedOut = true;
     cancel();
   }, timeoutMs);
+  const preferredModel = configuration.builtin ? configuration.preferredModel : undefined;
   const cacheKey = createHash('sha256').update(JSON.stringify([configuration.endpoint, configuration.apiKey,
-    configuration.model, configuration.revision, !!configuration.builtin])).digest('hex');
+    configuration.model, preferredModel, configuration.revision, !!configuration.builtin])).digest('hex');
   const cached = workingModels.get(cacheKey);
   const cachedModel = cached?.expires > Date.now() ? cached.model : null;
-  const preferred = [...new Set([cachedModel, configuration.model].filter(Boolean))];
+  const preferred = [...new Set([cachedModel, preferredModel, configuration.model].filter(Boolean))];
   const startingModels = new Set(preferred);
   const recent = recentModelAttempts.get(cacheKey);
   const previousAttempts = recent?.expires > Date.now() ? recent.models : [];
@@ -255,7 +256,11 @@ async function requestTranslation(configuration, messages, options = {}) {
     }
     const { model, result } = await selection;
     if (controller.signal.aborted) throw selectionError();
-    if (model) rememberForSource(workingModels, cacheKey, { model, expires: Date.now() + 10 * 60 * 1000 });
+    if (model) {
+      const reusingFallback = preferredModel && model !== preferredModel && model === cachedModel;
+      const expires = reusingFallback ? cached.expires : Date.now() + 10 * 60 * 1000;
+      rememberForSource(workingModels, cacheKey, { model, expires });
+    }
     recentModelAttempts.delete(cacheKey);
     return result;
   } catch (_) {

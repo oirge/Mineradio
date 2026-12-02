@@ -114,6 +114,24 @@ test('an unavailable configured model falls back and retries models that reject 
   assert.deepEqual(bodies.map(body => body.model), ['test-model', 'reasoning-model', 'reasoning-model']);
   assert.equal('temperature' in bodies[2], false);
 });
+test('bundled translation tries its private preference first and rechecks it after using a cached fallback', async t => {
+  t.mock.timers.enable({ apis: ['Date'] });
+  const config = { ...configuration, builtin: true, preferredModel: 'new-preferred-model', revision: 115 };
+  const calls = [];
+  const fetch = async (_url, options) => {
+    assert.equal(options.method, 'POST');
+    const { model } = JSON.parse(options.body);
+    calls.push(model);
+    return model === config.preferredModel ? Response.json({ error: 'Model unavailable' }, { status: 503 }) : response();
+  };
+  await requestTranslation(config, messages, { fetch });
+  t.mock.timers.tick(9 * 60 * 1000);
+  await requestTranslation(config, messages, { fetch });
+  t.mock.timers.tick(61 * 1000);
+  await requestTranslation(config, messages, { fetch });
+  await requestTranslation({ ...config, builtin: false }, messages, { fetch });
+  assert.deepEqual(calls, [config.preferredModel, config.model, config.model, config.preferredModel, config.model, config.model]);
+});
 test('empty replies are skipped and model caches are isolated by credentials and revision', async () => {
   for (const apiKey of ['isolated-key-one', 'isolated-key-two']) {
     let listings = 0;

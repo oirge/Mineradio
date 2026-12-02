@@ -95,9 +95,9 @@ async function main() {
         report.automaticDeferredUntil = new Date(automaticPauseUntil).toISOString();
         break;
       }
-      const model = mode === 'configured' ? configuration.model : '';
+      const selected = mode === 'configured' ? configuration : { ...configuration, model: '', preferredModel: undefined };
       const attempts = report.batchAttempts[mode] = [];
-      const translated = await verifyBatch({ ...configuration, model, enabled: true, builtin: true }, lines, fetch, attempts);
+      const translated = await verifyBatch({ ...selected, enabled: true, builtin: true }, lines, fetch, attempts);
       observations.successfulReplies++;
       report.batches.push({ mode, source: lines, translations: translated });
     }
