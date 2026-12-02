@@ -1,9 +1,12 @@
 # v2.8.6 静音音量与翻译可用性修复
 
-- 修复静音热键在 1% 及更低音量时恢复旧音量的问题，Folia 重复取消静音不再改变当前音量。
-- 翻译支持自动发现并尝试同一接口的模型、缓存成功模型，以及省略不兼容的温度参数；不设置模型名称白名单。自定义源允许模型留空。
-- 本地核心专项 84 项通过；全量 Node 回归 1802 项通过、0 失败、1 可选跳过，另新增真实静音热键回归一项通过。真实默认接口完成英语及日语各三行中文翻译，六行全部通过。详见 `docs/TRANSLATION_MODEL_SELECTION.md`。
-- 发布构建新增使用生产 ASAR 私密默认配置的真实翻译门禁，报告不输出接口、密钥或模型身份。仅后台与云端验证，不操作本机正在运行的播放器及用户数据。
+- 静音热键解除静音时恢复之前的音量，覆盖 1% 及更低的音量。Folia 重复取消静音时保持当前音量。
+- 翻译从同一接口自动发现并尝试模型，可留空自动选择，成功模型会缓存。首个模型响应较慢时会在保留该请求的同时尝试其他模型。遇到不兼容的温度参数时会省略参数后再试。[模型选择细节](docs/TRANSLATION_MODEL_SELECTION.md)
+- 本地 Node 回归 1804 项通过、0 失败、1 项可选跳过。翻译设置 7 项、播放设置 6 项和液态玻璃 7 项无头浏览器检查通过。PR 与合并提交的 Windows 原生翻译布局和视频导出通过。PR 的完整 Verify 在液态玻璃截图步骤超时。[PR Verify](https://github.com/oirge/Mineradio/actions/runs/46828141140) · [合并后原生布局](https://github.com/oirge/Mineradio/actions/runs/46829657276) · [合并后视频导出](https://github.com/oirge/Mineradio/actions/runs/46829657244)
+- 未公开候选标签更新至 `1b61cf16aa484f2cd08230d105fedd4c5671913c`，annotated tag 对象为 `d42fe8f0`。PR #205 合并为 `9e1e8a34b9557933634c940ae2e8f39646284146`，与发行标签的文件树一致。[PR #205](https://github.com/oirge/Mineradio/pull/205)
+- 首次新候选构建用安装包默认配置成功完成英译中，留空自动选择的日译中超时。同一提交复跑时，两种配置共六行译文全部通过。发布流程还核对了生产 ASAR 中翻译模块与验证源码的字节一致性。[Windows Build and Release](https://github.com/oirge/Mineradio/actions/runs/46828139648/attempts/2)
+- Windows 版于北京时间 2026-12-02 15:10:33 公开并设为最新版，Release ID 为 `465928696`。四项发布资产均完整回下载，文件大小和 SHA-256 与发布元数据及清单一致，安装包 SHA-512 与 `latest.yml` 一致。安装包为 `122580772` 字节，FileVersion 与 ProductVersion 均为 `2.8.6`，SHA-256 为 `5f09746774a81f179bece51fc28552b7590f744f5c12044710bce00100c1694f`。只读解包复核了静音、翻译和本地代理代码。[公开发布页](https://github.com/oirge/Mineradio/releases/tag/v2.8.6)
+- 匿名 Latest API 与公开更新清单通过核验。隔离运行 v2.8.5 真实更新接口，成功检测到 v2.8.6、正确的安装器和三条中文更新说明。验证报告位于 `verification/release-v2.8.6/`。
 
 # v2.8.0 各界面启动提速
 
