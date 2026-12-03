@@ -10,6 +10,7 @@ const MAIN_PATH = path.join(__dirname, '..', 'desktop', 'main.js');
 const PRELOAD_PATH = path.join(__dirname, '..', 'desktop', 'preload.js');
 const MAIN_SOURCE = fs.readFileSync(MAIN_PATH, 'utf8');
 const PRELOAD_SOURCE = fs.readFileSync(PRELOAD_PATH, 'utf8');
+const APP_SOURCE = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8');
 
 const EXT_START = MAIN_SOURCE.indexOf('const LOCAL_LIBRARY_EXTS = new Set([');
 const EXT_END = MAIN_SOURCE.indexOf('const LOCAL_LIBRARY_MIME = {', EXT_START);
@@ -84,4 +85,16 @@ test('preload 暴露监控三件套并保留退订函数', () => {
   assert.ok(start > 0 && end > start);
   // 只往主进程送数组，避免把渲染层的意外类型直接透给 fs.watch。
   assert.ok(PRELOAD_SOURCE.slice(start, end).includes('Array.isArray(folders) ? folders : []'));
+});
+
+test('renderer 将监控路径与 overflow 传给扫描，索引防抖按根隔离', () => {
+  assert.ok(APP_SOURCE.includes('changedPaths: Object.keys(change.paths)'));
+  assert.ok(APP_SOURCE.includes('forceFull: !!change.overflow'));
+  assert.ok(APP_SOURCE.includes('var localLibraryIndexWriteTimers = Object.create(null)'));
+  assert.ok(APP_SOURCE.includes('localLibraryIndexWriteTimers[key] = setTimeout'));
+  assert.equal(APP_SOURCE.includes('var localLibraryIndexWriteTimer = null'), false);
+});
+
+test('主进程裁剪监控路径时显式标记 overflow', () => {
+  assert.ok(MAIN_SOURCE.includes('overflow: !!detail.overflow || paths.length > 64'));
 });

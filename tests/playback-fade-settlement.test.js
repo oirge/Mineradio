@@ -119,12 +119,16 @@ function createFadeContext() {
  */
 async function testFadeOutCompletesToTrue() {
   const { context, fireTimers } = createFadeContext();
+  const statsUpdates = [];
+  context.safePlaybackStep = (_name, update) => update();
+  context.updateListenStatsTick = () => statsUpdates.push(context.audio.paused);
   const fadePromise = context.fadeOutAndPauseAudio();
   assert.equal(typeof context.pendingFadeOutSettle, 'function', '淡出进行中应登记兜底结算回调');
   fireTimers();
   const result = await fadePromise;
   assert.equal(result, true, '正常淡出到点应结算为 true');
   assert.equal(context.audio.pauseCalls, 1, '淡出到点应暂停音频');
+  assert.deepEqual(statsUpdates, [false], '暂停前累计后台播放留下的进度');
   assert.equal(context.pendingFadeOutSettle, null, '结算后必须清空兜底回调');
   assert.equal(context.audioFadeTimer, null, '结算后必须清空淡出定时器');
 }

@@ -304,6 +304,19 @@ test('partially correct replies can fill separate lines without shifting their p
   });
   assert.deepEqual(result.translations, ['第一行。', '第二行。', '第三行。']);
 });
+test('Chinese translation rejects Japanese with kanji and retries with another model', async () => {
+  const config = { ...configuration, revision: 111 };
+  const lyricLines = [{ text: 'Flowers under the night sky.', target: 'Simplified Chinese' }];
+  const result = await requestTranslation(config, buildMessages(lyricLines), {
+    lyricLines,
+    fetch: async (_url, options) => {
+      if (options.method === 'GET') return Response.json({ data: [{ id: 'chinese-model' }] });
+      const { model } = JSON.parse(options.body);
+      return response(model === config.model ? '1. 夜空に咲く花。' : '1. 夜空中盛开的花。');
+    }
+  });
+  assert.deepEqual(result.translations, ['夜空中盛开的花。']);
+});
 test('keeps verified lines and the retry delay when the next model is throttled', async () => {
   const lyricLines = [
     { text: 'First lyric.', target: 'Simplified Chinese' },

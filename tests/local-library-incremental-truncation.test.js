@@ -14,9 +14,9 @@ const url = require('node:url');
  * @param {number} visitLimit 注入的访问上限，用少量文件即可触发截断。
  * @returns {string} 从常量声明到增量扫描结束的扫描相关源码。
  */
-function extractScanLifecycle(source, visitLimit) {
+function extractScanLifecycle(source, visitLimit, includeQueue) {
   const start = source.indexOf("const LOCAL_LIBRARY_EXTS = new Set(");
-  const end = source.indexOf('async function scanLocalMusicFolder(folderPath, options)');
+  const end = source.indexOf(includeQueue ? '/**\n * 逐条确认一批音频文件' : 'async function scanLocalMusicFolder(folderPath, options)');
   assert.ok(start >= 0 && end > start, '未找到本地曲库扫描接缝');
   const slice = source.slice(start, end);
   const marker = /const LOCAL_LIBRARY_SCAN_VISIT_LIMIT = \d+;/;
@@ -29,7 +29,7 @@ function extractScanLifecycle(source, visitLimit) {
  * @param {number} visitLimit 注入的访问上限。
  * @returns {{scanIncremental: Function, scanFull: Function}} 扫描入口。
  */
-function loadScan(visitLimit) {
+function loadScan(visitLimit, sync) {
   const file = path.join(__dirname, '..', 'desktop', 'main.js');
   const source = fs.readFileSync(file, 'utf8');
   const context = {
@@ -48,14 +48,16 @@ function loadScan(visitLimit) {
     mainServerPort: 0,
     LOCAL_FILE_TOKEN: 'test-token',
     authorizedLocalMusicRoots: new Set(),
+    syncLocalLibraryStoreFromScan: sync,
   };
   vm.runInNewContext(
-    extractScanLifecycle(source, visitLimit)
+    extractScanLifecycle(source, visitLimit, Boolean(sync))
       + '\nthis.scanIncremental = scanLocalMusicFolderIncremental;'
-      + '\nthis.scanFull = scanLocalMusicFolderFull;',
+      + '\nthis.scanFull = scanLocalMusicFolderFull;'
+      + (sync ? '\nthis.scan = scanLocalMusicFolder;' : ''),
     context,
   );
-  return { scanIncremental: context.scanIncremental, scanFull: context.scanFull };
+  return { scanIncremental: context.scanIncremental, scanFull: context.scanFull, scan: context.scan };
 }
 
 /**
@@ -124,3 +126,57 @@ async function testIncrementalStaysIncrementalWhenNotTruncated() {
 
 test('增量扫描在本次遍历截断时回退全量语义并透传 truncated', testIncrementalFallsBackToFullOnTruncation);
 test('增量扫描在本次未截断时保持增量语义', testIncrementalStaysIncrementalWhenNotTruncated);
+
+test('same-root scans keep traversal and persistence in request order', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mineradio-scan-queue-'));
+  const file = path.join(root, 'track.mp3');
+  let firstWrite;
+  let releaseFirst;
+  const reachedFirstWrite = new Promise(resolve => { firstWrite = resolve; });
+  const waitForRelease = new Promise(resolve => { releaseFirst = resolve; });
+  const writes = [];
+  const { scan } = loadScan(50, async (_root, snapshot) => {
+    writes.push(snapshot.files[0].size);
+    if (writes.length === 1) {
+      firstWrite();
+      await waitForRelease;
+    }
+  });
+  try {
+    fs.writeFileSync(file, 'one');
+    const first = scan(root, { forceFull: true });
+    await reachedFirstWrite;
+    const next = scan(root + path.sep, { forceFull: true });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(writes, [3]);
+    fs.writeFileSync(file, 'longer');
+    releaseFirst();
+    await Promise.all([first, next]);
+    assert.deepEqual(writes, [3, 6]);
+  } finally {
+    releaseFirst();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('监控明确指出的文件即使目录 mtime 未变也会重新 stat', async () => {
+  const { scanIncremental, scanFull } = loadScan(50000);
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mineradio-scan-'));
+  try {
+    const file = path.join(root, 'track.mp3');
+    fs.writeFileSync(file, 'a');
+    const baseline = await scanFull(root);
+    const dirTimes = fs.statSync(root);
+    const future = new Date(Date.now() + 5000);
+    fs.writeFileSync(file, 'b');
+    fs.utimesSync(file, future, future);
+    fs.utimesSync(root, dirTimes.atime, dirTimes.mtime);
+    baseline.savedAt = Date.now();
+    const result = await scanIncremental(root, baseline, { changedPaths: ['track.mp3'] });
+    assert.equal(result.refreshed, 1);
+    assert.equal(result.reused, 0);
+    assert.notEqual(result.files[0].lastModified, baseline.files[0].lastModified);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

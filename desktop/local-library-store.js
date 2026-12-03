@@ -539,6 +539,11 @@ function createLocalLibraryStore(options) {
     return stamp;
   }
 
+  // A sync yields between 4k-row transactions.  Without a per-root queue another
+  // caller can interleave at that yield and its final stale-row prune can delete
+  // rows just written by the first caller (or vice versa).
+  const syncRootQueues = new Map();
+
   /**
    * 写入目录 mtime 表。目录没有可复用的解析结果，整根重写比逐条比对更简单也更快。
    * @param {number} rootId 曲库根 id。
@@ -570,7 +575,7 @@ function createLocalLibraryStore(options) {
    * @param {object} payload 归一化后的扫描结果。
    * @returns {Promise<object>} 同步统计。
    */
-  async function syncRoot(payload) {
+  async function syncRootNow(payload) {
     const input = payload || {};
     const folderPath = toText(input.folderPath);
     if (!folderPath) return { ok: false, error: 'LOCAL_LIBRARY_DB_ROOT_REQUIRED' };
@@ -646,6 +651,19 @@ function createLocalLibraryStore(options) {
     };
   }
 
+  function syncRoot(payload) {
+    const folderPath = toText(payload && payload.folderPath);
+    if (!folderPath) return syncRootNow(payload);
+    const key = normalizeStorePathKey(folderPath);
+    const previous = syncRootQueues.get(key) || Promise.resolve();
+    const current = previous.catch(() => {}).then(() => syncRootNow(payload));
+    syncRootQueues.set(key, current);
+    current.finally(() => {
+      if (syncRootQueues.get(key) === current) syncRootQueues.delete(key);
+    }).catch(() => {});
+    return current;
+  }
+
   /**
    * 读取整根曲库。按 sort_index 有序返回原始行，调用方一次遍历即可同时组出快照与索引。
    * @param {string} folderPath 曲库根路径。
@@ -661,6 +679,13 @@ function createLocalLibraryStore(options) {
     const select = prepare(wantSnapshot ? FILE_SELECT_SQL : FILE_SAVED_INDEX_SELECT_SQL);
     const dirSelect = wantSnapshot ? prepare('SELECT rel_path, mtime FROM dirs WHERE root_id=? ORDER BY sort_index ASC') : null;
     if (!select || (wantSnapshot && !dirSelect)) return { ok: false, error: openError || 'SQLITE_UNAVAILABLE' };
+    const files = select.all(rootId) || [];
+    const fileCount = toInt(row.file_count);
+    const truncated = !!toInt(row.truncated);
+    // Older versions could prune valid entries during overlapping scans.
+    if (wantSnapshot && !truncated && files.length < fileCount) {
+      return { ok: false, error: 'LOCAL_LIBRARY_DB_SNAPSHOT_INCOMPLETE' };
+    }
     return {
       ok: true,
       rootId: rootId,
@@ -669,10 +694,10 @@ function createLocalLibraryStore(options) {
       indexSavedAt: toInt(row.index_saved_at),
       scanSignature: toText(row.signature),
       scanMode: toText(row.scan_mode),
-      truncated: !!toInt(row.truncated),
-      fileCount: toInt(row.file_count),
+      truncated: truncated,
+      fileCount: fileCount,
       audioCount: toInt(row.audio_count),
-      files: select.all(rootId) || [],
+      files: files,
       directories: dirSelect ? dirSelect.all(rootId) || [] : [],
     };
   }
@@ -898,7 +923,8 @@ function createLocalLibraryStore(options) {
       const map = {};
       for (const lineKey of Object.keys(rawMap)) {
         const value = rawMap[lineKey];
-        if (!lineKey || lineKey.length > 1024 || typeof value !== 'string' || !value.trim() || value.length > 12000) {
+        const longLyricKey = lineKey[0] === '\u0000' && lineKey.length <= 64000;
+        if (!lineKey || (lineKey.length > 1024 && !longLyricKey) || typeof value !== 'string' || !value.trim() || value.length > 12000) {
           return { ok: false, error: 'LOCAL_LIBRARY_DB_RESTORE_INVALID' };
         }
         map[lineKey] = value;

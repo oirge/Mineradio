@@ -400,6 +400,38 @@ test('localLibraryAutoSyncDiff 按路径认人、按签名判断是否被改过'
   assert.equal(diff.removed[0].index, 2);
 });
 
+test('音频未变时歌词或封面 sidecar 更新仍会接管且保留索引元数据', () => {
+  const h = createSandbox();
+  const oldLyric = { name: 'a.lrc', fullPath: 'D:/Music/a.lrc', size: 10, lastModified: 1 };
+  const newLyric = { name: 'a.lrc', fullPath: 'D:/Music/a.lrc', size: 11, lastModified: 2 };
+  const oldCover = { name: 'cover.jpg', fullPath: 'D:/Music/cover.jpg', size: 20, lastModified: 1 };
+  const newCover = { name: 'cover.jpg', fullPath: 'D:/Music/cover.jpg', size: 21, lastModified: 2 };
+  const song = makeSong('a.flac', 100, 1, {
+    localLyricFile: oldLyric, localLyricFileName: 'a.lrc', localLyricCandidates: [oldLyric],
+    localCoverFile: oldCover, localCoverFileName: 'cover.jpg',
+    localLyricText: 'old', localLyricLoaded: true, localCoverLoaded: true,
+    localMetadataLoaded: true, localLibraryIndexApplied: true, localIndexedFileSignature: 'audio-index'
+  });
+  const replacement = makeSong('a.flac', 100, 1, {
+    localLyricFile: newLyric, localLyricFileName: 'a.lrc', localLyricCandidates: [newLyric],
+    localCoverFile: newCover, localCoverFileName: 'cover.jpg'
+  });
+  const originalKey = song.localKey;
+  const diff = h.context.localLibraryAutoSyncDiff([song], [replacement]);
+  assert.equal(diff.changed, 1);
+  assert.deepEqual(Object.assign({}, diff.plan[0].changes), { audio: false, lyric: true, cover: true });
+  const applied = h.context.applyLocalLibraryAutoSyncDiff([song], diff, [], []);
+  assert.equal(applied.changed, 1);
+  assert.equal(song.localLyricFile, newLyric);
+  assert.equal(song.localCoverFile, newCover);
+  assert.equal(song.localLyricText, '');
+  assert.equal(song.localCoverLoaded, false);
+  assert.equal(song.localKey, originalKey, 'sidecar refresh must preserve audio identity');
+  assert.equal(song.localMetadataLoaded, true, 'sidecar refresh must preserve parsed audio metadata');
+  assert.equal(song.localLibraryIndexApplied, true, 'sidecar refresh must preserve audio index ownership');
+  assert.equal(song.localIndexedFileSignature, 'audio-index');
+});
+
 test('localLibraryAutoSyncDiff 的删除项按原始下标排好序', () => {
   const h = createSandbox();
   const songs = [makeSong('a.flac', 1, 1), makeSong('b.flac', 2, 2), makeSong('c.flac', 3, 3), makeSong('d.flac', 4, 4)];

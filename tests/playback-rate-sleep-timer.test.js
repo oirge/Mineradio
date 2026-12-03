@@ -158,6 +158,40 @@ test('关闭睡眠定时会清掉在跑的定时器', () => {
   assert.equal(h.context.sleepTimerState.dueAt, 0);
 });
 
+test('睡眠淡出期间重设定时会撤掉旧暂停并保留新倒计时', async () => {
+  const h = createSleepSandbox();
+  let restoreCalls = 0;
+  h.context.fadeOutAndPauseAudio = () => new Promise(resolve => {
+    h.context.pendingFadeOutSettle = resolve;
+  });
+  h.context.restorePlaybackGain = () => {
+    restoreCalls++;
+    const settle = h.context.pendingFadeOutSettle;
+    h.context.pendingFadeOutSettle = null;
+    settle(false);
+  };
+  h.context.setSleepTimerMode('15', { toast: false });
+  h.timers.fire();
+  assert.ok(h.context.pendingFadeOutSettle);
+
+  h.context.setSleepTimerMode('30', { toast: false });
+  const newDeadline = h.context.sleepTimerState.dueAt;
+  for (let i = 0; i < 6; i += 1) await Promise.resolve();
+  assert.equal(restoreCalls, 1);
+  assert.equal(h.context.sleepTimerState.mode, '30');
+  assert.equal(JSON.parse(h.store['mineradio-sleep-timer-v1']).mode, '30');
+  assert.equal(h.context.sleepTimerState.dueAt, newDeadline);
+  assert.equal(h.timers.size(), 1);
+  assert.deepEqual(h.toasts, []);
+
+  h.timers.fire();
+  h.context.pendingFadeOutSettle(true);
+  for (let i = 0; i < 6; i += 1) await Promise.resolve();
+  assert.equal(h.context.sleepTimerState.mode, 'off');
+  assert.equal(h.timers.size(), 0);
+  assert.equal(h.toasts.length, 1);
+});
+
 /**
  * 跑真实的睡眠定时实现。
  * @returns {object} 沙箱与观测。

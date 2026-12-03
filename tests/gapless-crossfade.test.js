@@ -982,6 +982,42 @@ test('单曲重播接管且起播失败不留静音 deck', testAdoptOnRepeatAndF
 test('交叉秒数按短歌与脏时长封顶', testCrossfadeSecondsBoundaries);
 test('Crossfade = 0 时任何时刻只有一路声音', testZeroCrossfadeKeepsSingleVoice);
 test('交叉主路径：确认出声后再对交叉并推进队列', testCrossfadeHappyPath);
+test('本曲睡眠定时阻止交叉起播和已经等待确认的接管', async () => {
+  const engine = createGaplessEngine();
+  engine.setSettings({ enabled: true, crossfadeSeconds: 5 });
+  const decks = bootPlayback(engine, { remaining: 3 });
+  const sleepStart = appSource.indexOf('var SLEEP_TIMER_MINUTE_OPTIONS');
+  const sleepEnd = appSource.indexOf('//  输出设备选择', sleepStart);
+  const nextStart = appSource.indexOf('function nextQueueIndexPreview()');
+  const nextEnd = appSource.indexOf('\n}', nextStart) + 2;
+  assert.ok(sleepStart >= 0 && sleepEnd > sleepStart && nextStart >= 0 && nextEnd > nextStart);
+  Object.assign(engine.context, {
+    stopAfterCurrentTrack: false,
+    SLEEP_TIMER_STORE_KEY: 'mineradio-sleep-timer-v1',
+  });
+  engine.dom.document.querySelectorAll = () => [];
+  vm.runInNewContext(appSource.slice(sleepStart, sleepEnd) + '\n' + appSource.slice(nextStart, nextEnd), engine.context);
+
+  engine.context.setSleepTimerMode('track', { toast: false });
+  engine.watch(decks[0].el);
+  assert.equal(decks[1].el.playCalls, 0);
+  assert.equal(engine.prefetchState().deckIndex, -1);
+
+  engine.context.setSleepTimerMode('off', { toast: false });
+  engine.watch(decks[0].el);
+  assert.equal(engine.crossfade().starting, true);
+  assert.equal(decks[1].el.playCalls, 1);
+  engine.context.setSleepTimerMode('track', { toast: false });
+  await flushMicrotasks();
+
+  assert.equal(engine.crossfade().starting, false);
+  assert.equal(engine.crossfade().active, false);
+  assert.equal(decks[0].el.paused, false, '保留本曲直到自然结束');
+  assert.equal(decks[1].el.paused, true, '释放等待接管的播放');
+  assert.equal(engine.harness.queueCalls.length, 0);
+  assert.deepEqual(engine.harness.listenFinalized, []);
+  assert.equal(engine.context.settleSleepTimerOnTrackEnded(), true);
+});
 test('预起播被拒时原样退回并进黑名单', testCrossfadeAbortsWhenStartRejected);
 test('play() 抛错与不返回 Promise 都走对分支', testCrossfadeStartEdgeReturns);
 test('交叉中手动切歌先压到 0 再停', testManualSwitchDuringCrossfadeDucks);

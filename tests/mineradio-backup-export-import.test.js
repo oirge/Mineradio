@@ -667,19 +667,21 @@ test('播放速度和自定义歌词连同来源偏好、手选歌词在换盘�
 test('按歌译文随整机备份换盘迁移，并在导入时事务式恢复到新 localKey', async () => {
   const localKey = SONG_A_ABS + ':111:222';
   const lineKey = 'English\u0000微风轻轻吹过';
+  const longKey = '\u0000English\u0000' + '长'.repeat(1100);
+  const translations = { [lineKey]: 'A gentle breeze passes by.', [longKey]: 'A long lyric.' };
   const src = loadBackupModule(exportFixture({ lyricCache: {
-    [localKey]: { id: localKey, localLyricText: '歌词正文不备份', localLyricTranslations: { v: 1, map: { [lineKey]: 'A gentle breeze passes by.' } } }
+    [localKey]: { id: localKey, localLyricText: '歌词正文不备份', localLyricTranslations: { v: 1, map: translations } }
   } }));
   const exported = plain(await src.context.collectMineradioBackupPayload());
   assert.deepEqual(exported.database.lyricTranslations, [{
-    folder: 0, rel: 'Rock/a.mp3', size: 111, mtime: 222, translations: { [lineKey]: 'A gentle breeze passes by.' }
+    folder: 0, rel: 'Rock/a.mp3', size: 111, mtime: 222, translations
   }]);
   assert.equal(JSON.stringify(exported).includes('歌词正文不备份'), false);
 
   const dst = loadBackupModule({ folderMissing: true, pickedFolder: NEW_ROOT });
   await dst.context.applyMineradioBackup(dst.context.parseMineradioBackupText(JSON.stringify(exported)));
   assert.deepEqual(dst.dbCalls.find((item) => item.method === 'restore-lyrics').entries, [{
-    key: NEW_A_ABS + ':111:222', translations: { [lineKey]: 'A gentle breeze passes by.' }
+    key: NEW_A_ABS + ':111:222', translations
   }]);
 });
 
