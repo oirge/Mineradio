@@ -1,3 +1,14 @@
+# v2.8.8 曲库同步、睡眠定时与歌词翻译修复
+
+- 同一曲库根的扫描和写入按顺序执行。旧版留下的不完整索引会重新扫描，多目录各自保存索引。原地修改音频标签、外置歌词或封面会触发刷新。
+- 交叉淡化遵守「播完本曲后暂停」，重设睡眠定时会保留新的倒计时，后台倍速播放按实际时长记账。长歌词使用完整缓存键，自动翻译按假名识别日文，中文译文校验会拒绝带假名的日文回复。
+- 本地 Node 回归 1828 项通过、0 失败、1 项可选跳过。无头浏览器的玻璃 7 项、播放 6 项、翻译 7 项和一万首曲库 15 项均已通过。翻译和一万首曲库专项各有一次本机失败后复测通过。
+- 云端原生翻译布局和实际视频导出通过。PR 完整 Verify 第一次通过曲库和启动专项，随后字幕面板截图超时。第二次在一万首队列的键盘焦点检查超时。同一候选提交的本机对应专项复测通过。[原生布局](https://github.com/oirge/Mineradio/actions/runs/47068275084) · [视频导出](https://github.com/oirge/Mineradio/actions/runs/47068214499) · [完整 Verify](https://github.com/oirge/Mineradio/actions/runs/47068214746)
+- Windows 正式构建通过，使用发行包内默认翻译配置完成 6 行英译中，并通过留空模型配置完成 6 行日译中。[Windows 构建](https://github.com/oirge/Mineradio/actions/runs/47068276594)
+- 发行标签 `v2.8.8` 指向 `42a6263262bce576a31b04e2fa5b562b5f99333a`，annotated tag 对象为 `586de9dd6b476831fe051ac204c9f03705529bd9`。合并提交 `b9b6e5a854f60e78f7338aa06d6cd2b84650e41c` 与标签文件树一致。[PR #210](https://github.com/oirge/Mineradio/pull/210)
+- v2.8.8 于北京时间 2026-12-03 16:53:38 公开并设为最新版，Release ID 为 `467456737`。四项资产完整回下载，大小和 SHA-256 与 GitHub 元数据及清单一致，安装包 SHA-512 与 `latest.yml` 一致。安装包为 `122582346` 字节，FileVersion 和 ProductVersion 均为 `2.8.8`，SHA-256 为 `657b90f7a30a4f0f7f24c7a53240886a7acb1be2230b2fdf6a20a68e97ded963`。只读核对了包内修复源码。[公开发布页](https://github.com/oirge/Mineradio/releases/tag/v2.8.8)
+- 匿名 Latest API 与公开更新清单校验通过。隔离运行 v2.8.7，检测到 v2.8.8、正确的安装包地址和四条中文更新说明。验证报告位于 `verification/release-v2.8.8/`。
+
 # v2.8.7 歌词翻译与模型切换修复
 
 - 按目标语言分批，使用逐行校验结果选择模型。保留可用的部分译文，超时后优先尝试还没轮到的模型，按接口返回的等待时间重试。
