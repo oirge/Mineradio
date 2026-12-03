@@ -8,15 +8,19 @@
     return /[㐀-䶿一-鿿豈-﫿]/.test(String(text || ''));
   }
 
+  function hasKana(text) {
+    return /[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(text);
+  }
+
   function looksValid(text, target) {
     const value = String(text || '').trim();
     if (!value) return false;
     const language = String(target || '').toLowerCase();
     if (language.includes('english') || /^(en|英文|英语)$/.test(language)) {
-      return !hasHan(value) && !/[ぁ-ヿ가-힣]/.test(value);
+      return !hasHan(value) && !hasKana(value) && !/[가-힣]/.test(value);
     }
     if (language.includes('chinese') || language.includes('中') || /^zh(?:-|$)/.test(language)) {
-      return hasHan(value);
+      return hasHan(value) && !hasKana(value);
     }
     return true;
   }
@@ -55,5 +59,5 @@
     ];
   }
 
-  return { hasHan, looksValid, parseLines, normalizeLine, buildMessages };
+  return { hasHan, hasKana, looksValid, parseLines, normalizeLine, buildMessages };
 });

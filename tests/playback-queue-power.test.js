@@ -250,6 +250,10 @@ test('nextQueueIndexPreview 覆盖三种模式与播完即停', () => {
   h.context.stopAfterCurrentTrack = true;
   assert.equal(h.context.nextQueueIndexPreview(), -1);
   h.context.stopAfterCurrentTrack = false;
+  h.context.sleepTimerState = { mode: 'track' };
+  assert.equal(h.context.nextQueueIndexPreview(), -1);
+  h.context.sleepTimerState.mode = '30';
+  assert.equal(h.context.nextQueueIndexPreview(), 2);
   h.context.playQueue = [];
   assert.equal(h.context.nextQueueIndexPreview(), -1);
 });

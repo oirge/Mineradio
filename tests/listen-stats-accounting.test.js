@@ -136,6 +136,63 @@ test('直接切换会话与结算时不会借用下一首进度', () => {
   assert.equal(context.dbPlayStats.length, 0);
 });
 
+test('后台的倍速播放按实际经过时间入账，含后台自然播完', () => {
+  for (const rate of [0.5, 1.5, 2]) {
+    const context = createListenContext({ duration: 1000 });
+    context.audio.playbackRate = rate;
+    context.audio.src = 'test.wav';
+    let onVisibilityChange;
+    let timer;
+    context.document = { hidden: false, addEventListener(_name, fn) { onVisibilityChange = fn; } };
+    context.setTimeout = fn => { timer = fn; return 1; };
+    context.clearTimeout = () => { timer = null; };
+    context.isLiveBackgroundKeepMode = () => false;
+    context.schedulePlaybackProgressUi = () => {};
+    vm.runInNewContext(slice('var PLAYBACK_TICK_INTERVAL', '//  文件拖放'), context);
+    startSession(context, 'local:background');
+
+    context.document.hidden = true;
+    onVisibilityChange();
+    assert.equal(timer, undefined);
+    context.now += 180000;
+    context.audio.currentTime = 180 * rate;
+    context.document.hidden = false;
+    onVisibilityChange();
+    timer();
+    assert.equal(context.session().listenMs, 180000);
+    context.api.finalizeListenSession(false);
+    assert.equal(context.listenStatsState.songs['local:background'].listenMs, 180000);
+
+    const ended = createListenContext({ duration: 180 * rate });
+    ended.audio.playbackRate = rate;
+    startSession(ended, 'local:ended');
+    ended.now += 180000;
+    ended.audio.currentTime = ended.audio.duration;
+    ended.audio.paused = true;
+    ended.audio.ended = true;
+    ended.api.finalizeListenSession(true);
+    assert.equal(ended.listenStatsState.songs['local:ended'].listenMs, 180000);
+  }
+});
+
+test('倍速播放的 seeked 事件重置计时基准，跳过的媒体时间不会补进统计', () => {
+  const context = createListenContext({ duration: 1000 });
+  context.schedulePlaybackProgressUi = () => {};
+  vm.runInNewContext(slice('function handlePlaybackProgressEvent(', 'function handlePlaybackStateEvent('), context);
+  context.audio.playbackRate = 2;
+  startSession(context, 'local:seek');
+  context.now += 60000;
+  context.audio.currentTime = 120;
+  context.audio.seeking = true;
+  context.api.updateListenStatsTick(false);
+  context.audio.seeking = false;
+  context.handlePlaybackProgressEvent({ type: 'seeked', target: context.audio });
+  context.now += 1000;
+  context.audio.currentTime = 122;
+  context.api.updateListenStatsTick(false);
+  assert.equal(context.session().listenMs, 1000);
+});
+
 /**
  * 时长未知的文件（APE/DSF 虚拟 WAV、元数据未解析）也必须累计收听时长，
  * 否则结算门里「无时长看 30 秒」那条兜底永远走不到。
@@ -349,7 +406,6 @@ async function testPendingStateWritesFlushOnUnload() {
 function testSourcePinsForListenGates() {
   const tick = slice('function updateListenStatsTick(force) {', 'function finalizeListenSession(');
   assert.doesNotMatch(tick, /!audio\.duration \|\| audio\.paused/, '不能再用 audio.duration 卡住无时长文件的计时');
-  assert.match(tick, /if \(!audio \|\| audio\.paused\) return;/);
   assert.match(tick, /LISTEN_TICK_CATCHUP_MAX_MS/, '最小化空档要按上限补账');
   assert.match(tick, /Math\.min\(deltaByAudio, deltaByWall \|\| deltaByAudio\)/, '补账基数仍取两个时钟的小值');
 

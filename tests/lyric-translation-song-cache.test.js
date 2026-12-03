@@ -106,6 +106,45 @@ test('translating a local song persists localLyricTranslations to the per-song s
   assert.equal(rec.localLyricTranslations.map[key], 'A gentle breeze passes by.');
 });
 
+test('long lyrics with the same prefix get independent translations and ignore legacy truncated entries', async () => {
+  const target = 'Simplified Chinese';
+  const prefix = 'The same long opening. '.repeat(55);
+  const lines = [prefix + 'Please stay.', prefix + 'Please leave.'];
+  const legacy = (target + '\u0000' + lines[0]).slice(0, 140);
+  const store = { 'song-1': { id: 'song-1', localLyricTranslations: { v: 1, map: { [legacy]: '旧的逐曲译文' } } } };
+  const translations = ['请留下。', '请离开。'];
+  const c = client({ lines, store, cache: { [legacy]: '旧的全局译文' }, reply: { ok: true, translations } });
+  await c.schedule();
+  assert.equal(c.scope.lyricsLines[0].translation, undefined);
+  assert.equal(c.scope.readLyricLlmTranslateCache()[legacy], undefined);
+  await c.fire(900);
+  await c.finish();
+  assert.deepEqual(c.requests.map(request => request.data.lyricLines), [lines.map(text => ({ text, target }))]);
+  assert.deepEqual(c.scope.lyricsLines.map(line => line.translation), translations);
+
+  const reopened = client({ lines, store: c.store, ready: false });
+  await reopened.schedule();
+  assert.equal(reopened.requests.length, 0);
+  assert.deepEqual(reopened.scope.lyricsLines.map(line => line.translation), translations);
+});
+
+test('automatic translation sends Japanese with kanji or half-width kana to Chinese and honors a manual target', async () => {
+  const japanese = ['夜空に咲く花', '夜空ﾉ星'];
+  const c = client({ lines: [...japanese, '微风轻轻吹过'], reply: request => ({
+    ok: true,
+    translations: request.data.lyricLines.map(line => line.target === 'English' ? 'A gentle breeze.' : '夜空中的花。')
+  }) });
+  await c.schedule();
+  await c.fire(900);
+  await c.finish();
+  assert.deepEqual(c.requests.flatMap(request => request.data.lyricLines), [
+    ...japanese.map(text => ({ text, target: 'Simplified Chinese' })),
+    { text: '微风轻轻吹过', target: 'English' },
+  ]);
+  c.scope.fx.lyricTranslateTarget = 'French';
+  assert.equal(c.scope.lyricLineTranslateTarget(japanese[0]), 'French');
+});
+
 test('write path read-merges so it never clobbers existing lyric text or prior translations', async () => {
   const prior = 'English\u0000旧的一行';
   const fresh = 'English\u0000微风轻轻吹过';

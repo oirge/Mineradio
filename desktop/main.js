@@ -750,7 +750,7 @@ async function scanLocalMusicFolderFull(folderPath) {
   };
 }
 
-async function scanLocalMusicFolderIncremental(folderPath, previousSnapshot) {
+async function scanLocalMusicFolderIncremental(folderPath, previousSnapshot, options) {
   const root = rememberLocalMusicRoot(folderPath);
   const { previous, filesByRel, dirsByRel } = createPreviousLocalLibraryLookups(root, previousSnapshot);
   if (!previous.files.length || !previous.directories.length || previous.truncated) return scanLocalMusicFolderFull(root);
@@ -770,6 +770,12 @@ async function scanLocalMusicFolderIncremental(folderPath, previousSnapshot) {
     };
   }
   const changedDirs = new Set();
+  const explicitlyChanged = new Set();
+  const changedPaths = options && Array.isArray(options.changedPaths) ? options.changedPaths : [];
+  for (const changedPath of changedPaths) {
+    const rel = normalizeLocalLibraryRelPath(changedPath);
+    if (rel) explicitlyChanged.add(rel);
+  }
   for (const dir of listed.directories) {
     const rel = normalizeLocalLibraryRelPath(dir.relativePath);
     const prev = dirsByRel.get(rel);
@@ -781,7 +787,7 @@ async function scanLocalMusicFolderIncremental(folderPath, previousSnapshot) {
   for (const item of listed.files) {
     const rel = normalizeLocalLibraryRelPath(item.rel);
     const previousFile = filesByRel.get(rel);
-    if (!previousFile || changedDirs.has(localLibraryDirRelPath(rel))) {
+    if (!previousFile || explicitlyChanged.has(rel) || changedDirs.has(localLibraryDirRelPath(rel))) {
       pending.push({ ...item, index: pending.length, source: previousFile || {} });
       continue;
     }
@@ -816,11 +822,31 @@ async function scanLocalMusicFolderIncremental(folderPath, previousSnapshot) {
   };
 }
 
+const localLibraryScanQueues = new Map();
+
 async function scanLocalMusicFolder(folderPath, options) {
+  const root = path.resolve(String(folderPath || ''));
+  const key = path.sep === '\\' ? root.toLowerCase() : root;
+  const previous = localLibraryScanQueues.get(key);
+  // Keep traversal and persistence in request order for the same root.
+  const scan = previous
+    ? previous.catch(() => {}).then(() => scanLocalMusicFolderNow(root, options))
+    : scanLocalMusicFolderNow(root, options);
+  localLibraryScanQueues.set(key, scan);
+  try {
+    return await scan;
+  } finally {
+    if (localLibraryScanQueues.get(key) === scan) localLibraryScanQueues.delete(key);
+  }
+}
+
+async function scanLocalMusicFolderNow(folderPath, options) {
   const snapshot = options && options.previousSnapshot;
   let result = null;
-  if (snapshot && Array.isArray(snapshot.files) && Array.isArray(snapshot.directories)) {
-    result = await scanLocalMusicFolderIncremental(folderPath, snapshot);
+  if (options && options.forceFull) {
+    result = await scanLocalMusicFolderFull(folderPath);
+  } else if (snapshot && Array.isArray(snapshot.files) && Array.isArray(snapshot.directories)) {
+    result = await scanLocalMusicFolderIncremental(folderPath, snapshot, options);
   } else {
     // 渲染层没带快照时先问数据库：有历史行就能走增量扫描，只 stat 变化过的目录。
     const stored = (!options || options.useStoredSnapshot !== false) ? loadLocalLibraryStoreRoot(folderPath, { index: false }) : null;
@@ -830,7 +856,7 @@ async function scanLocalMusicFolder(folderPath, options) {
         directories: stored.directories,
         truncated: stored.truncated,
         savedAt: stored.savedAt,
-      });
+      }, options);
       if (result && result.ok) result.storedSnapshot = true;
     } else {
       result = await scanLocalMusicFolderFull(folderPath);
@@ -1135,11 +1161,12 @@ function localLibraryWatchTrackedPath(relPath) {
 function broadcastLocalLibraryWatchChange(payload) {
   if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) return;
   const detail = payload || {};
+  const paths = Array.isArray(detail.paths) ? detail.paths : [];
   mainWindow.webContents.send('mineradio-local-library-watch-changed', {
     folderPath: String(detail.folderPath || ''),
-    paths: Array.isArray(detail.paths) ? detail.paths.slice(0, 64) : [],
-    changed: Array.isArray(detail.paths) ? detail.paths.length : 0,
-    overflow: !!detail.overflow,
+    paths: paths.slice(0, 64),
+    changed: paths.length,
+    overflow: !!detail.overflow || paths.length > 64,
     reason: String(detail.reason || ''),
   });
 }

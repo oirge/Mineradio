@@ -61,6 +61,22 @@ function scanPayload(folderPath, files, extra) {
   }, extra || {});
 }
 
+test('同一根并发大批同步按调用顺序串行且不会互删行', async () => {
+  await withStore(async (handle) => {
+    const root = 'D:\\Interleaved';
+    const large = Array.from({ length: 4001 }, (_unused, index) => scanEntry(`batch/${index}.mp3`));
+    const latest = [scanEntry('latest.mp3')];
+    const [first, second] = await Promise.all([
+      handle.syncRoot(scanPayload(root, large)),
+      handle.syncRoot(scanPayload(root, latest)),
+    ]);
+    assert.equal(first.total, 4001);
+    assert.equal(second.total, 1);
+    const loaded = handle.loadRoot(root);
+    assert.deepEqual(loaded.files.map((row) => row.rel_path), ['latest.mp3']);
+  });
+});
+
 /**
  * 建库即写好 schema 版本、六张表与组合索引。
  * @returns {Promise<void>}
@@ -98,6 +114,25 @@ async function testSchemaAndStatus() {
     }
   });
 }
+
+test('a snapshot missing rows from an older scan is rejected until a rescan repairs it', async () => {
+  await withStore(async handle => {
+    const root = 'D:\\Music';
+    const payload = scanPayload(root, [scanEntry('a.mp3'), scanEntry('b.mp3')]);
+    await handle.syncRoot(payload);
+    const { DatabaseSync } = require('node:sqlite');
+    const probe = new DatabaseSync(handle.filePath);
+    try {
+      probe.prepare('DELETE FROM files WHERE rel_path = ?').run('a.mp3');
+    } finally {
+      probe.close();
+    }
+    assert.deepEqual(handle.loadRoot(root), { ok: false, error: 'LOCAL_LIBRARY_DB_SNAPSHOT_INCOMPLETE' });
+    assert.equal(handle.loadRoot(root, { snapshot: false }).ok, true);
+    await handle.syncRoot(payload);
+    assert.equal(handle.loadRoot(root).files.length, 2);
+  });
+});
 
 test('已有文件快照时 SQLite 只返回保存过的音频索引', async () => {
   await withStore(async (handle) => {
@@ -468,6 +503,7 @@ async function testRestoreLyricTranslationsIsReplaceOnlyAndPreservesLyricRows() 
   await withStore(async (handle) => {
     const oldLine = 'English\u0000old line';
     const newLine = 'English\u0000new line';
+    const longLine = '\u0000English\u0000' + '长'.repeat(1100);
     handle.writeLyricRecord({
       id: 'song-restore', localLyricText: '[00:01.00] original lyrics', localLyricLoaded: true,
       localLyricTranslations: { v: 1, map: { [oldLine]: 'old translation' } }, customMarker: 'keep-this-extra',
@@ -476,12 +512,13 @@ async function testRestoreLyricTranslationsIsReplaceOnlyAndPreservesLyricRows() 
       id: 'song-obsolete', localLyricText: '[00:02.00] obsolete song lyrics',
       localLyricTranslations: { v: 1, map: { [oldLine]: 'obsolete translation' } },
     });
-    const snapshot = [{ key: 'song-restore', translations: { [newLine]: 'new translation' } }];
+    const snapshot = [{ key: 'song-restore', translations: { [newLine]: 'new translation', [longLine]: 'A long lyric.' } }];
     assert.deepEqual(handle.restoreLyricRecords(snapshot), { ok: true, restored: 1 });
     assert.deepEqual(handle.restoreLyricRecords(snapshot), { ok: true, restored: 1 }, '重试覆盖同一映射，不累加');
     const restored = handle.readLyricRecords(['song-restore', 'song-obsolete']).records;
     assert.equal(restored['song-restore'].localLyricText, '[00:01.00] original lyrics');
     assert.equal(restored['song-restore'].localLyricTranslations.map[newLine], 'new translation');
+    assert.equal(restored['song-restore'].localLyricTranslations.map[longLine], 'A long lyric.');
     assert.equal(restored['song-restore'].localLyricTranslations.map[oldLine], undefined);
     assert.equal(restored['song-restore'].customMarker, 'keep-this-extra');
     assert.equal(restored['song-obsolete'].localLyricTranslations, undefined, '备份未包含的旧按歌译文应清掉');

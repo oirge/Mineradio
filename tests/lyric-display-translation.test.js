@@ -231,7 +231,6 @@ test('渲染层：行池管理/轨道滚动/译文门控/接线齐全', () => {
   // 目标语言随逐行请求与缓存键传递，播放器与本地代理使用同一套译文校验。
   assert.match(appJs, /function lyricTranslateTargetValue\(\) \{/);
   assert.match(appJs, /function lyricLineTranslateTarget\(sourceText\) \{/);
-  assert.match(appJs, /return lyricHasHan\(sourceText\) \? 'English' : 'Simplified Chinese';/);
   assert.match(appJs, /function lyricTranslationLooksValid\(translated, target\) \{/);
   assert.match(appJs, /lyricLlmTranslateCacheKey\(target \+/);
   assert.match(appJs, /lyricLines: batch\.map/);

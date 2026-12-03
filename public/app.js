@@ -2040,7 +2040,9 @@ var localLibraryDbSnapshotHandoff = null;
 // 索引写入摘要表：只把真正变化的行推给主进程，避免 420ms 防抖里反复整表重写。
 var localLibraryDbIndexDigests = {};
 var localLibraryDbIndexDigestGeneration = 0;
-var localLibraryIndexWriteTimer = null;
+// Index saves are independent per library root. A singleton debounce silently
+// discarded every root except the last when a multi-root import scheduled them together.
+var localLibraryIndexWriteTimers = Object.create(null);
 var localIndexedDbTrimTimer = null;
 var localIndexedDbTrimRunning = false;
 var localIndexedDbLastTrimAt = 0;
@@ -2130,7 +2132,7 @@ var smoothWheelScrollBound = false;
 var coverProcessToken = 0, aiDepthPipeline = null, aiDepthReady = false, aiDepthBusy = false, aiDepthFailUntil = 0;
 var coverDepthCache = Object.create(null), coverDepthCacheKeys = [], coverDepthCacheKeysHead = 0;
 var aiDepthLastRunAt = 0, aiDepthMinGapMs = 18000;
-var APP_VERSION = '2.8.7';
+var APP_VERSION = '2.8.8';
 var updatePreviewState = {
   visible: true,
   open: false,
@@ -11622,7 +11624,7 @@ function readLyricLlmTranslateCache() {
   try { cache = JSON.parse(localStorage.getItem(LYRIC_LLM_TRANSLATE_STORE_KEY) || '{}'); } catch (e) {}
   if (!cache || typeof cache !== 'object' || Array.isArray(cache)) cache = {};
   Object.keys(cache).forEach(function (key) {
-    if (typeof cache[key] !== 'string' || !cache[key].trim()) {
+    if (key.length === 140 || typeof cache[key] !== 'string' || !cache[key].trim()) {
       delete cache[key];
       lyricLlmTranslateState.cacheDirty = true;
     }
@@ -11649,7 +11651,9 @@ function persistLyricLlmTranslateCache() {
   } catch (e) {}
 }
 function lyricLlmTranslateCacheKey(text) {
-  return String(text || '').replace(/\s+/g, ' ').trim().slice(0, 140);
+  var normalized = String(text || '').replace(/\s+/g, ' ').trim();
+  // Legacy keys at the truncation limit may identify a different lyric.
+  return normalized.length < 140 ? normalized : '\u0000' + normalized;
 }
 // —— 按歌落盘的 LLM 译文：叠加在全局 localStorage 缓存之上，专治本地歌重开后又从头翻译。
 // 借 SQLite 歌词记录已有的 extra JSON 透传（desktop/local-library-store.js 的 collect/mergeExtraFields），
@@ -11734,7 +11738,7 @@ async function loadSongLyricTranslations(song) {
         var cache = readLyricLlmTranslateCache();
         Object.keys(stored).forEach(function (lineKey) {
           var value = stored[lineKey];
-          if (typeof value !== 'string' || !value.trim()) return;
+          if (lineKey.length === 140 || typeof value !== 'string' || !value.trim()) return;
           map[lineKey] = value;
           // 只补缺失键，绝不覆盖本会话已翻译/已存在的译文。
           if (typeof cache[lineKey] !== 'string' || !cache[lineKey].trim()) cache[lineKey] = value;
@@ -11839,7 +11843,8 @@ function lyricHasHan(text) {
 function lyricLineTranslateTarget(sourceText) {
   var manual = lyricTranslateTargetValue();
   if (manual) return manual;
-  return lyricHasHan(sourceText) ? 'English' : 'Simplified Chinese';
+  return lyricHasHan(sourceText) && !MineradioLyricTranslationResult.hasKana(sourceText)
+    ? 'English' : 'Simplified Chinese';
 }
 function lyricTranslationLooksValid(translated, target) {
   return MineradioLyricTranslationResult.looksValid(translated, target);
@@ -21174,7 +21179,7 @@ function beginListenSession(song, context) {
 function updateListenStatsTick(force) {
   // 不能用 audio.duration 当门槛：APE/DSF 走虚拟 WAV、元数据还没解析出来时时长为 NaN，
   // 一旦在这里返回，listenMs 永远是 0，结算门里那条「无时长看 30 秒」的兜底就成了死代码。
-  if (!audio || audio.paused) return;
+  if (!audio || audio.seeking || (audio.paused && !(force && audio.ended))) return;
   var song = currentCoverSong();
   if (!song) return;
   var key = queueItemKey(song);
@@ -21183,7 +21188,10 @@ function updateListenStatsTick(force) {
   var now = Date.now();
   var duration = audio.duration;
   var audioTime = isFinite(audio.currentTime) ? audio.currentTime : 0;
-  var deltaByAudio = Math.max(0, audioTime - (listenSession.lastAudioTime || 0)) * 1000;
+  // 媒体时间随倍速推进，统一折算成经过的现实时间再与墙钟对比。
+  var rate = Number(audio.playbackRate);
+  if (!isFinite(rate) || rate <= 0) rate = 1;
+  var deltaByAudio = Math.max(0, audioTime - (listenSession.lastAudioTime || 0)) * 1000 / rate;
   var deltaByWall = Math.max(0, now - (listenSession.lastWallAt || now));
   var delta = 0;
   if (deltaByAudio > 0) {
@@ -25812,6 +25820,9 @@ function fadeOutAndPauseAudio() {
         settleFadeOut(false);
         return;
       }
+      if (typeof updateListenStatsTick === 'function') {
+        safePlaybackStep('listen-stats-pause', function(){ updateListenStatsTick(false); });
+      }
       try { audio.pause(); } catch (pauseErr) { console.warn('[TogglePlayPause]', pauseErr); }
       settleFadeOut(true);
       setAudioOutputGainImmediate(0);
@@ -26237,7 +26248,7 @@ var GAPLESS_TRIGGER_SLACK_SECONDS = 0.28;
 var GAPLESS_READY_STATE_PLAYABLE = 3;
 var gaplessSettings = { enabled: true, crossfadeSeconds: 0 };
 var gaplessPrefetch = { deckIndex: -1, url: '', key: '', queueIndex: -1 };
-var crossfadeState = { active: false, starting: false, handoffPending: false, fromDeckIndex: -1, toDeckIndex: -1, seconds: 0, settleSerial: 0, blockedUrl: '' };
+var crossfadeState = { active: false, starting: false, handoffPending: false, fromDeckIndex: -1, toDeckIndex: -1, seconds: 0, startSerial: 0, settleSerial: 0, blockedUrl: '' };
 
 /**
  * 归一化无缝播放设置，容忍任何脏数据或旧版本残留。
@@ -26758,6 +26769,7 @@ function startCrossfadeHandoff(nextIdx, song, url, seconds, targetIndex) {
   var target = audioDeckList[targetIndex];
   var from = audioDeckList[fromIndex];
   if (!target || !target.el || !from || !from.el) return;
+  var serial = ++crossfadeState.startSerial;
   crossfadeState.starting = true;
   crossfadeState.fromDeckIndex = fromIndex;
   crossfadeState.toDeckIndex = targetIndex;
@@ -26779,8 +26791,10 @@ function startCrossfadeHandoff(nextIdx, song, url, seconds, targetIndex) {
     return;
   }
   started.then(function(){
+    if (serial !== crossfadeState.startSerial || !crossfadeState.starting) return;
     commitCrossfadeHandoff(nextIdx, fromIndex, targetIndex, seconds);
   }, function(err3){
+    if (serial !== crossfadeState.startSerial || !crossfadeState.starting) return;
     abortCrossfadeStart(target, url, err3);
   });
 }
@@ -26813,6 +26827,11 @@ function abortCrossfadeStart(target, url, err) {
  * @returns {void}
  */
 function commitCrossfadeHandoff(nextIdx, fromIndex, toIndex, seconds) {
+  if (gaplessNextIndex() !== nextIdx) {
+    finishCrossfadeImmediately('next-track-changed');
+    releaseGaplessPrefetch();
+    return;
+  }
   crossfadeState.starting = false;
   var from = audioDeckList[fromIndex];
   var to = audioDeckList[toIndex];
@@ -27368,6 +27387,7 @@ function applyPlaybackRateToDecks() {
 function setPlaybackRate(value, opts) {
   opts = opts || {};
   var next = normalizePlaybackRateValue(value);
+  if (next !== playbackRateSetting && typeof updateListenStatsTick === 'function') updateListenStatsTick(false);
   playbackRateSetting = next;
   try { setPersistentLocalStorageItem(PLAYBACK_RATE_STORE_KEY, JSON.stringify({ rate: next })); } catch (e) {}
   applyPlaybackRateToDecks();
@@ -27430,7 +27450,7 @@ function initPlaybackRateControls() {
 // 到点走 fadeOutAndPauseAudio（淡出后暂停），不改变播放模式、不动队列；
 // 定时器只在播放中推进，"播完本曲"在曲目 onended 时触发。
 var SLEEP_TIMER_MINUTE_OPTIONS = [15, 30, 60];
-var sleepTimerState = { mode: 'off', dueAt: 0, timer: null, fading: false };
+var sleepTimerState = { mode: 'off', dueAt: 0, timer: null, fade: null };
 
 /**
  * 归一化睡眠定时模式：只认 off / track / 15 / 30 / 60 分钟。
@@ -27472,13 +27492,13 @@ function clearSleepTimerCountdown() {
  */
 function fireSleepTimer() {
   clearSleepTimerCountdown();
-  sleepTimerState.fading = true;
   var done = typeof fadeOutAndPauseAudio === 'function' ? fadeOutAndPauseAudio() : Promise.resolve(false);
+  var fade = { settle: typeof pendingFadeOutSettle === 'function' ? pendingFadeOutSettle : null };
+  sleepTimerState.fade = fade;
   Promise.resolve(done).catch(function(e){ console.warn('[SleepTimer]', e); }).then(function(paused){
-    sleepTimerState.fading = false;
-    sleepTimerState.mode = 'off';
-    try { setPersistentLocalStorageItem(SLEEP_TIMER_STORE_KEY, JSON.stringify({ mode: 'off' })); } catch (e2) {}
-    updateSleepTimerControls();
+    if (sleepTimerState.fade !== fade) return;
+    sleepTimerState.fade = null;
+    cancelSleepTimer();
     if (paused) showToast('睡眠定时到点，已暂停');
   });
 }
@@ -27509,10 +27529,21 @@ function armSleepTimer() {
 function setSleepTimerMode(mode, opts) {
   opts = opts || {};
   var next = normalizeSleepTimerMode(mode);
+  var wasTrack = sleepTimerState.mode === 'track';
+  var fade = sleepTimerState.fade;
+  sleepTimerState.fade = null;
+  if (fade && fade.settle && pendingFadeOutSettle === fade.settle) restorePlaybackGain();
   sleepTimerState.mode = next;
+  if (next === 'track' && typeof crossfadeState !== 'undefined' && crossfadeState.starting) {
+    finishCrossfadeImmediately('sleep-timer-track');
+    releaseGaplessPrefetch();
+  }
   try { setPersistentLocalStorageItem(SLEEP_TIMER_STORE_KEY, JSON.stringify({ mode: next })); } catch (e) {}
   armSleepTimer();
   updateSleepTimerControls();
+  if (wasTrack !== (next === 'track') && typeof safeRenderQueuePanel === 'function') {
+    safeRenderQueuePanel('sleep-timer');
+  }
   if (opts.toast === false) return;
   if (next === 'off') showToast('睡眠定时已关闭');
   else if (next === 'track') showToast('播完本曲后暂停');
@@ -27524,11 +27555,7 @@ function setSleepTimerMode(mode, opts) {
  * @returns {void}
  */
 function cancelSleepTimer() {
-  clearSleepTimerCountdown();
-  if (sleepTimerState.mode === 'off') return;
-  sleepTimerState.mode = 'off';
-  try { setPersistentLocalStorageItem(SLEEP_TIMER_STORE_KEY, JSON.stringify({ mode: 'off' })); } catch (e) {}
-  updateSleepTimerControls();
+  if (sleepTimerState.mode !== 'off') setSleepTimerMode('off', { toast: false });
 }
 
 /**
@@ -29709,7 +29736,6 @@ async function togglePlay() {
       playing = false;
       setPlayIcon(false);
       hideLoading();
-      safePlaybackStep('listen-stats-pause', function(){ updateListenStatsTick(true); });
       forcePlaybackControlsInteractive();
       safePlaybackStep('sync-pause-state', function(){ syncPlaybackStateFromAudioEvent('manual-pause'); });
       safePlaybackStep('pause-controls-hide', function(){ scheduleControlsHide(520); });
@@ -29976,7 +30002,7 @@ function stopPlaybackAfterCurrentTrack() {
  */
 function nextQueueIndexPreview() {
   if (!playQueue.length) return -1;
-  if (stopAfterCurrentTrack) return -1;
+  if (stopAfterCurrentTrack || (typeof sleepTimerState !== 'undefined' && sleepTimerState.mode === 'track')) return -1;
   if (playMode === 'single') return currentIdx >= 0 && currentIdx < playQueue.length ? currentIdx : 0;
   if (currentIdx < 0) return 0;
   return (currentIdx + 1) % playQueue.length;
@@ -33067,6 +33093,10 @@ function schedulePlaybackProgressUi(reason, force) {
 var PLAYBACK_PROGRESS_EVENT_NAMES = ['loadedmetadata', 'durationchange', 'timeupdate', 'seeked', 'play', 'pause', 'emptied'];
 var PLAYBACK_STATE_EVENT_NAMES = ['play', 'playing', 'pause', 'ended', 'emptied', 'abort', 'error'];
 function handlePlaybackProgressEvent(event) {
+  if (event && event.type === 'seeked' && event.target === audio && listenSession) {
+    listenSession.lastWallAt = Date.now();
+    listenSession.lastAudioTime = Number(audio.currentTime) || 0;
+  }
   schedulePlaybackProgressUi(event && event.type || 'audio-event');
   // 无缝预取与交叉的触发点挂在 timeupdate 上：它由媒体时钟驱动，
   // 后台标签页被节流时不会漏掉交叉窗口，暂停时也不会像自建定时器那样空转。
@@ -38240,10 +38270,13 @@ async function saveLocalLibrarySongIndex(song, ownedSongs) {
   }
 }
 function scheduleLocalLibraryIndexSave(folderPath, songs, delay) {
-  if (localLibraryIndexWriteTimer) clearTimeout(localLibraryIndexWriteTimer);
-  localLibraryIndexWriteTimer = setTimeout(function(){
-    localLibraryIndexWriteTimer = null;
-    saveLocalLibraryIndex(folderPath || savedLocalLibraryFolderPath(), songs || localLibrarySongs || []);
+  var root = folderPath || savedLocalLibraryFolderPath();
+  var key = normalizeLocalLibraryPathKey(root);
+  if (!root || !key) return;
+  if (localLibraryIndexWriteTimers[key]) clearTimeout(localLibraryIndexWriteTimers[key]);
+  localLibraryIndexWriteTimers[key] = setTimeout(function(){
+    delete localLibraryIndexWriteTimers[key];
+    saveLocalLibraryIndex(root, songs || localLibrarySongs || []);
   }, delay == null ? 420 : delay);
 }
 async function openLocalFolderImport() {
@@ -38758,10 +38791,10 @@ function clearEmptyLocalLibrary(folderPath, opts) {
   if (folderPath && opts.persist !== false) saveLocalLibraryFolderPath(folderPath);
   // 清空后仍然盯着这个目录：往空文件夹里放进第一首歌时才能自动入库。
   registerLocalLibraryWatchRoots(folderPath || savedLocalLibraryFolderPath());
-  if (localLibraryIndexWriteTimer) {
-    clearTimeout(localLibraryIndexWriteTimer);
-    localLibraryIndexWriteTimer = null;
-  }
+  Object.keys(localLibraryIndexWriteTimers).forEach(function(key){
+    clearTimeout(localLibraryIndexWriteTimers[key]);
+    delete localLibraryIndexWriteTimers[key];
+  });
   if (typeof startLocalLibraryBackgroundProcessing === 'function') startLocalLibraryBackgroundProcessing([], opts);
   finalizeListenSession(false);
   trackSwitchToken++;
@@ -38901,6 +38934,7 @@ var localLibraryWatchRoot = '';
 var localLibraryWatchUnsubscribe = null;
 var localLibraryWatchPendingRoots = [];
 var localLibraryWatchPendingRoot = '';
+var localLibraryWatchPendingChanges = Object.create(null);
 var localLibraryWatchSyncTimer = null;
 var localLibraryWatchSyncRunning = false;
 var localLibraryWatchSyncQueued = false;
@@ -39042,12 +39076,18 @@ function localLibraryAutoSyncDiff(currentSongs, nextSongs) {
       continue;
     }
     entry.matched = true;
-    if (localLibraryFileSignatureFromSong(entry.song) === localLibraryFileSignatureFromSong(candidate)) {
+    var audioChanged = localLibraryFileSignatureFromSong(entry.song) !== localLibraryFileSignatureFromSong(candidate);
+    var lyricChanged = localLibraryAutoSyncAssetIdentity(entry.song.localLyricFile) !== localLibraryAutoSyncAssetIdentity(candidate.localLyricFile)
+      || localLibraryAutoSyncCandidateIdentity(entry.song.localLyricCandidates) !== localLibraryAutoSyncCandidateIdentity(candidate.localLyricCandidates);
+    var coverChanged = localLibraryAutoSyncAssetIdentity(entry.song.localCoverFile) !== localLibraryAutoSyncAssetIdentity(candidate.localCoverFile);
+    if (!audioChanged && !lyricChanged && !coverChanged) {
       plan[j] = { song: entry.song, next: null, state: 'unchanged' };
       unchanged++;
       continue;
     }
-    plan[j] = { song: entry.song, next: candidate, state: 'changed' };
+    plan[j] = { song: entry.song, next: candidate, state: 'changed', changes: {
+      audio: audioChanged, lyric: lyricChanged, cover: coverChanged
+    } };
     changed++;
   }
   var removed = [];
@@ -39059,6 +39099,19 @@ function localLibraryAutoSyncDiff(currentSongs, nextSongs) {
   return { plan: plan, removed: removed, added: added, changed: changed, unchanged: unchanged, total: next.length };
 }
 
+function localLibraryAutoSyncAssetIdentity(file) {
+  if (!file) return '';
+  return (localFullPath(file) || localFilePath(file) || file.name || '') + '|' +
+    localFileSize(file) + '|' + localFileLastModified(file);
+}
+
+function localLibraryAutoSyncCandidateIdentity(candidates) {
+  if (!Array.isArray(candidates) || !candidates.length) return '';
+  var identities = new Array(candidates.length);
+  for (var i = 0; i < candidates.length; i++) identities[i] = localLibraryAutoSyncAssetIdentity(candidates[i]);
+  return identities.join('\n');
+}
+
 /**
  * 把改动过的文件字段搬到原有歌曲对象上。就地改而不是换对象，播放队列、当前歌曲、
  * 迷你播放器和桌面歌词才不会因为一次改标签就丢掉引用。有在途解析任务时拒绝接管，
@@ -39067,20 +39120,44 @@ function localLibraryAutoSyncDiff(currentSongs, nextSongs) {
  * @param {object} next 最新扫描构造出的同路径歌曲。
  * @returns {boolean} 是否完成接管。
  */
-function adoptLocalLibraryAutoSyncSong(song, next, stale) {
+function adoptLocalLibraryAutoSyncSong(song, next, stale, changes) {
   if (!song || !next) return false;
   if (song.localMetadataPromise || song.localCoverPromise || song.localLyricPromise || song.localLyricCachePromise) return false;
   if (song.localCoverLoading || song.localLyricLoading) return false;
+  changes = changes || { audio: true, lyric: true, cover: true };
   var prevCoverKey = songCustomCoverKey(song);
   var prevThumb = song.localCoverThumbDataUrl || '';
   var prevCoverObjectUrl = song.localCoverObjectUrl || '';
-  if (stale) stale.push({ localUrl: song.localUrl || '', localCoverObjectUrl: prevCoverObjectUrl });
-  releaseLocalFullCoverData(song);
-  var fields = ['name', 'artist', 'localKey', 'localPath', 'localFilePathAbsolute', 'localFileSize',
-    'localFileLastModified', 'localLibraryPathKey', 'localLibraryFileSignature', 'localFormat',
-    'localFileUrl', 'localFile', 'localLyricFile', 'localLyricFileName', 'localCoverFile', 'localCoverFileName'];
+  if (stale) stale.push({ localUrl: changes.audio ? (song.localUrl || '') : '', localCoverObjectUrl: changes.cover ? prevCoverObjectUrl : '' });
+  if (changes.audio || changes.cover) releaseLocalFullCoverData(song);
+  var fields = changes.audio ? ['name', 'artist', 'localKey', 'localPath', 'localFilePathAbsolute', 'localFileSize',
+    'localFileLastModified', 'localLibraryPathKey', 'localLibraryFileSignature', 'localFormat', 'localFileUrl', 'localFile'] : [];
+  if (changes.audio || changes.lyric) fields = fields.concat(['localLyricFile', 'localLyricFileName', 'localLyricCandidates']);
+  if (changes.audio || changes.cover) fields = fields.concat(['localCoverFile', 'localCoverFileName']);
   for (var i = 0; i < fields.length; i++) song[fields[i]] = next[fields[i]];
-  finalizeLocalLibraryAutoSyncAdoption(song, prevCoverKey, prevThumb, prevCoverObjectUrl);
+  if (changes.audio) {
+    finalizeLocalLibraryAutoSyncAdoption(song, prevCoverKey, prevThumb, prevCoverObjectUrl);
+  } else {
+    if (changes.cover) {
+      song.localCoverObjectUrl = '';
+      song.localCoverThumbDataUrl = '';
+      song.localCoverDataUrl = '';
+      song.localCoverLoaded = false;
+      song.localCoverLightScanned = false;
+      song.localIndexedCoverStatus = '';
+      hydrateCustomCover(song);
+      invalidateSongCoverCache(song);
+    }
+    if (changes.lyric) {
+      song.localLyricText = '';
+      song.localLyricTagName = '';
+      song.localLyricLoaded = false;
+      song.localLyricLightScanned = false;
+      song.localLyricResidencyReleased = false;
+      song.localIndexedLyricStatus = '';
+    }
+    song.localLibraryChangeState = 'modified';
+  }
   return true;
 }
 
@@ -39166,7 +39243,7 @@ function applyLocalLibraryAutoSyncDiff(songs, diff, protectedSongs, liveLists) {
     if (step.state === 'changed' && step.next) {
       // 正在播放的那一首不能回收旧 Object URL：audio.src 还指着它，撤销就等于当场断音。
       var collect = guarded.indexOf(step.song) < 0 ? stale : null;
-      if (adoptLocalLibraryAutoSyncSong(step.song, step.next, collect)) { changed++; fresh.push(step.song); }
+      if (adoptLocalLibraryAutoSyncSong(step.song, step.next, collect, step.changes)) { changed++; fresh.push(step.song); }
       else deferred++;
     } else if (step.state === 'new') {
       // 监控期间新出现的文件才是真的"最近添加"，这里盖上入库时间戳。
@@ -39398,6 +39475,17 @@ function handleLocalLibraryWatchChanged(payload) {
   if (!folderPath) return false;
   if (!isLocalLibraryWatchRoot(folderPath)) return false;
   if (!localLibraryReady) return false;
+  var changeKey = normalizeLocalLibraryPathKey(folderPath);
+  var pendingChange = localLibraryWatchPendingChanges[changeKey] || { paths: Object.create(null), overflow: false };
+  var changedPaths = payload && Array.isArray(payload.paths) ? payload.paths : [];
+  for (var i = 0; i < changedPaths.length; i++) {
+    var changedPath = String(changedPaths[i] || '');
+    if (changedPath) pendingChange.paths[changedPath] = true;
+  }
+  // An overflow means the watcher cannot identify every path. Force a full stat
+  // pass rather than silently reusing rows based only on unchanged directory mtime.
+  if (!changedPaths.length || (payload && payload.overflow)) pendingChange.overflow = true;
+  localLibraryWatchPendingChanges[changeKey] = pendingChange;
   return scheduleLocalLibraryWatchSync(folderPath, LOCAL_LIBRARY_WATCH_SYNC_DELAY_MS);
 }
 
@@ -39449,11 +39537,17 @@ async function runLocalLibraryWatchSync() {
   localLibraryWatchSyncRunning = true;
   localLibraryWatchPendingRoots = [];
   localLibraryWatchPendingRoot = '';
+  var pendingChanges = localLibraryWatchPendingChanges;
+  localLibraryWatchPendingChanges = Object.create(null);
   var didWork = false;
   try {
     for (var p = 0; p < pending.length; p++) {
       var folderPath = pending[p];
-      var result = await api.scanLocalMusicFolder(folderPath);
+      var change = pendingChanges[normalizeLocalLibraryPathKey(folderPath)] || { paths: Object.create(null), overflow: false };
+      var result = await api.scanLocalMusicFolder(folderPath, {
+        changedPaths: Object.keys(change.paths),
+        forceFull: !!change.overflow
+      });
       if (localLibrarySongs !== ownedSongs) return didWork;
       if (!result || !result.ok || !Array.isArray(result.files)) continue;
       var root = result.folderPath || folderPath;
@@ -47551,7 +47645,8 @@ async function mineradioBackupRestoreLyricTranslations(entries, folders, api) {
     if (!identity || !map || typeof map !== 'object' || Array.isArray(map)) return;
     var clean = {};
     Object.keys(map).forEach(function(key){
-      if (key.length > 1024 || typeof map[key] !== 'string' || !map[key].trim() || map[key].length > 12000) return;
+      var longLyricKey = key[0] === '\u0000' && key.length <= 64000;
+      if ((key.length > 1024 && !longLyricKey) || typeof map[key] !== 'string' || !map[key].trim() || map[key].length > 12000) return;
       clean[key] = map[key];
     });
     if (Object.keys(clean).length) records.push({ key: mineradioBackupSongKeyFromIdentity(identity), translations: clean });
