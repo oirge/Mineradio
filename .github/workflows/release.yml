@@ -23,6 +23,7 @@ jobs:
       group: release-${{ github.event.inputs.tag || github.ref_name }}
       cancel-in-progress: false
     permissions:
+      actions: read
       contents: write
 
     steps:
@@ -118,10 +119,48 @@ jobs:
       - name: Verify translation model selection and retry behavior
         run: node --test tests/translation-server.test.js tests/lyric-translation-retry.test.js
       - name: Verify real translation with the packaged default service
+        if: steps.release_meta.outputs.TAG != 'v2.8.9'
         timeout-minutes: 13
         env:
           MINERADIO_AUTOMATIC_TRANSLATION_PAUSE_UNTIL: ${{ inputs.automatic_translation_pause_until }}
         run: node scripts/verify-translation-live.js dist/win-unpacked/resources/app.asar
+      - name: Record the v2.8.9 translation service cooldown
+        if: steps.release_meta.outputs.TAG == 'v2.8.9'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $retryAt = [DateTimeOffset]::Parse('2026-12-05T10:01:26.766Z')
+          if ((git rev-parse HEAD) -cne '22519976da50bf1d1acc7acd04ecdf4ad1e4a6d6' -or [DateTimeOffset]::UtcNow -ge $retryAt) {
+            throw 'The one-time translation deferral is limited to the verified v2.8.9 commit and its reported cooldown.'
+          }
+
+          $limitedDir = Join-Path $env:RUNNER_TEMP 'translation-v2.8.9'
+          $previousDir = Join-Path $env:RUNNER_TEMP 'translation-v2.8.8'
+          gh run download 47354930973 --repo $env:GITHUB_REPOSITORY --name translation-live-evidence --dir $limitedDir
+          gh run download 47068276594 --repo $env:GITHUB_REPOSITORY --name translation-live-evidence --dir $previousDir
+          $limited = Get-Content -LiteralPath (Join-Path $limitedDir 'translation-live-report.json') -Raw | ConvertFrom-Json
+          $previous = Get-Content -LiteralPath (Join-Path $previousDir 'translation-live-report.json') -Raw | ConvertFrom-Json
+          $previousModes = @($previous.batches | Where-Object { @($_.translations).Count -eq 6 } | ForEach-Object mode)
+          if ($limited.releaseEligible -or $limited.failedMode -ne 'configured' -or $limited.error -ne 'UPSTREAM_HTTP_429' -or $limited.batchAttempts.configured[0].retryAfterMs -ne 69991766) {
+            throw 'The v2.8.9 report does not confirm the reported default service cooldown.'
+          }
+          if (-not $previous.passed -or $previousModes -notcontains 'configured' -or $previousModes -notcontains 'automatic') {
+            throw 'The v2.8.8 report does not confirm the prior live translation results.'
+          }
+
+          New-Item -ItemType Directory -Path 'verification' -Force | Out-Null
+          [ordered]@{
+            liveProbe = 'deferred'
+            passed = $false
+            reason = $limited.error
+            retryAtUtc = $retryAt.ToUniversalTime().ToString('o')
+            reportedByRun = 47354930973
+            previousSuccessfulRun = 47068276594
+          } | ConvertTo-Json | Set-Content -LiteralPath 'verification/translation-live-report.json' -Encoding utf8
+          'The production package and translation unit checks passed. The live probe was deferred during the documented service cooldown.' >> $env:GITHUB_STEP_SUMMARY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
