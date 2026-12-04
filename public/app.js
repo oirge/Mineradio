@@ -159,6 +159,7 @@ var LOCAL_METADATA_TEXT_FIELDS = ['name', 'artist', 'album', 'albumArtist', 'gen
 var LOCAL_METADATA_VALUE_FIELDS = ['duration', 'localFormat', 'localFileSize', 'localBitrateKbps'];
 var LOCAL_METADATA_TAG_SCHEMA = 4;
 var PERSISTENT_UI_STATE_KEYS = [
+  'mineradio-track-moments-v1',
   'mineradio-player-interface-v1',
   'mineradio-folia-local-visuals-v1',
   'mineradio-folia-local-lattice-v1',
@@ -201,6 +202,18 @@ var PERSISTENT_UI_STATE_KEYS = [
 // 主窗口设置面板的语言层只翻译固定 UI 文案。歌曲名、歌单名、路径、设备名和插件元数据
 // 不在这里登记，因此不会被语言切换改写。
 var UI_LANGUAGE_PAIRS = [
+  ['新增歌单交换和歌曲时刻，更新歌词与电台墙。', 'Added playlist exchange and song moments, plus lyrics and Radio Wall improvements.'],
+  ['单张歌单支持 M3U、M3U8 导入与 M3U8 导出。导入保留曲目顺序，并列出缺失或有多个匹配的条目。', 'Import a single M3U or M3U8 playlist and export it as M3U8. Imports preserve track order and identify missing or ambiguous matches.'],
+  ['新增歌曲「时刻」。在进度条记录片段和笔记，点击标记即可跳回。Mineradio 与 Folia 共用时刻，整机备份可以迁移。', 'Save song moments with notes and click a marker to jump back. Moments are shared by Mineradio and Folia and can be transferred in a full backup.'],
+  ['3D 舞台按当前镜头分别调整长原文和长译文，减少窄窗口或偏移镜头下的歌词裁切。', 'The 3D stage fits long original lyrics and translations independently to reduce clipping in narrow windows or off-center camera views.'],
+  ['修复 Folia 分词与逐字时间戳冲突时的排版。只合并冲突的一段，其余词组保留原来的高亮时间。', 'Folia merges only the segment where word boundaries clash with timed lyrics. The remaining groups keep their original highlighting times.'],
+  ['Folia 电台卡揭晓时先显示曲名，再翻面并让封面对焦。开启减弱动效时直接显示。', 'Folia radio cards reveal the title, flip, and bring the cover into focus. With reduced motion, the card appears immediately.'],
+  ['导入 M3U 歌单', 'Import M3U playlist'], ['导出 M3U8 歌单', 'Export M3U8 playlist'],
+  ['导出 M3U8', 'Export M3U8'],
+  ['歌曲时刻', 'Song moments'], ['时刻说明', 'Moment note'], ['写下这个时刻', 'Write a note'],
+  ['记下', 'Mark'], ['编辑', 'Edit'], ['还没有时刻', 'No moments yet'], ['已保存时刻', 'Moment saved'],
+  ['已删除时刻', 'Moment deleted'], ['时刻保存失败', 'Could not save moments'],
+  ['这首歌的时刻已达上限', 'This song has the maximum number of moments'],
   ['加快 Windows 启动、曲库恢复和 Folia 首屏。', 'Faster Windows startup, library restore, and Folia loading.'],
   ['加快 Windows 打开主窗口和首页的速度，按需恢复已保存的设置。', 'The Windows main window and Home open sooner, with saved settings restored as needed.'],
   ['加快已索引本地曲库的恢复，尤其是分布在多个文件夹的大曲库。', 'Indexed local libraries restore faster, especially large libraries spread across multiple folders.'],
@@ -1300,6 +1313,7 @@ var uiLanguageAttributeObserver = null;
 var uiLanguageApplying = false;
 var uiLanguageSources = new WeakMap();
 var UI_LANGUAGE_SCOPE_IDS = [
+  'moments-modal',
   'fx-panel', 'cover-color-pop', 'color-lab-pop', 'hotkey-modal', 'plugin-modal', 'wallpaper-engine-modal', 'custom-lyric-modal',
   'desktop-titlebar', 'fullscreen-diy-zone', 'search-area', 'empty-home', 'top-right', 'playlist-panel', 'trial-banner', 'gesture-hud', 'bottom-bar',
   'drop-overlay', 'free-camera-hint', 'ai-depth-chip', 'beat-chip', 'lyric-translate-chip', 'cover-crop-modal', 'collect-modal',
@@ -2132,7 +2146,7 @@ var smoothWheelScrollBound = false;
 var coverProcessToken = 0, aiDepthPipeline = null, aiDepthReady = false, aiDepthBusy = false, aiDepthFailUntil = 0;
 var coverDepthCache = Object.create(null), coverDepthCacheKeys = [], coverDepthCacheKeysHead = 0;
 var aiDepthLastRunAt = 0, aiDepthMinGapMs = 18000;
-var APP_VERSION = '2.8.8';
+var APP_VERSION = '2.8.9';
 var updatePreviewState = {
   visible: true,
   open: false,
@@ -2185,11 +2199,13 @@ var updatePreviewState = {
   lastContentSignature: '',
   lastClassSignature: '',
   lastProgressSignature: '',
-  hero: '修复静音恢复音量，翻译自动选择可用模型。',
+  hero: '新增歌单交换和歌曲时刻，更新歌词与电台墙。',
   notes: [
-    '修复低音量静音后再次按热键恢复成旧音量的问题。',
-    '翻译模型不可用时自动尝试接口中的其他模型，不限制模型名称。',
-    '自定义翻译源的模型名称可留空，由接口自动选择可用模型。'
+    '单张歌单支持 M3U、M3U8 导入与 M3U8 导出。导入保留曲目顺序，并列出缺失或有多个匹配的条目。',
+    '新增歌曲「时刻」。在进度条记录片段和笔记，点击标记即可跳回。Mineradio 与 Folia 共用时刻，整机备份可以迁移。',
+    '3D 舞台按当前镜头分别调整长原文和长译文，减少窄窗口或偏移镜头下的歌词裁切。',
+    '修复 Folia 分词与逐字时间戳冲突时的排版。只合并冲突的一段，其余词组保留原来的高亮时间。',
+    'Folia 电台卡揭晓时先显示曲名，再翻面并让封面对焦。开启减弱动效时直接显示。',
   ]
 };
 function readSavedVolume() {
@@ -7622,46 +7638,37 @@ function stageLyricTargetQuaternion(baseQuat, tiltX, tiltY) {
   lyricTiltQuat.setFromEuler(lyricTiltEuler);
   return lyricTargetQuat.copy(baseQuat || lyricBaseQuat).multiply(lyricTiltQuat);
 }
-var stageLyricLockBoundsScratch = { w:0, h:0 };
 /**
- * 计算当前和退场歌词的最大可视边界，供镜头锁定缩放复用。
- * @returns {{w:number,h:number}} 可复用的歌词边界对象。
+ * 计算当前和退场歌词的纵向边界。横向空间由每一行独立计算。
+ * @returns {number} 字幕组的高度。
  */
 function getStageLyricLockBounds() {
-  var maxW = 0, maxH = 0;
+  var maxH = 0;
   var mesh = stageLyrics.current;
   if (mesh && mesh.userData && mesh.userData.lyric) {
     var d = mesh.userData.lyric;
-    var meshScale = Math.max(mesh.scale && isFinite(mesh.scale.x) ? mesh.scale.x : 1, mesh.scale && isFinite(mesh.scale.y) ? mesh.scale.y : 1);
-    maxW = Math.max(maxW, Math.max(d.textWorldW || d.worldW || 6.1, d.subtitleWorldW || 0) * meshScale);
+    var meshScale = d.scaleBeforeViewportFit || 1;
     maxH = Math.max(maxH, Math.max(d.textWorldH || d.worldH || 1.0, d.subtitleBlockH || 0) * meshScale);
   }
   for (var i = 0; i < stageLyrics.outgoing.length; i++) {
     mesh = stageLyrics.outgoing[i];
     if (!mesh || !mesh.userData || !mesh.userData.lyric) continue;
     var outgoingData = mesh.userData.lyric;
-    var outgoingScale = Math.max(mesh.scale && isFinite(mesh.scale.x) ? mesh.scale.x : 1, mesh.scale && isFinite(mesh.scale.y) ? mesh.scale.y : 1);
-    maxW = Math.max(maxW, Math.max(outgoingData.textWorldW || outgoingData.worldW || 6.1, outgoingData.subtitleWorldW || 0) * outgoingScale);
+    var outgoingScale = outgoingData.scaleBeforeViewportFit || 1;
     maxH = Math.max(maxH, Math.max(outgoingData.textWorldH || outgoingData.worldH || 1.0, outgoingData.subtitleBlockH || 0) * outgoingScale);
   }
-  stageLyricLockBoundsScratch.w = maxW || 5.4;
-  stageLyricLockBoundsScratch.h = maxH || 0.78;
-  return stageLyricLockBoundsScratch;
+  return maxH || 0.78;
 }
-function lyricCameraLockFit(layoutScale, layoutX, layoutY, distance) {
+function lyricCameraLockFit(layoutScale, layoutY, distance) {
   if (!camera || !camera.isPerspectiveCamera) return 1;
   layoutScale = Math.max(0.1, layoutScale || 1);
   var fov = (camera.fov || 45) * Math.PI / 180;
   var dist = Math.max(1.4, distance || 4.85);
   var visibleH = 2 * Math.tan(fov * 0.5) * dist;
-  var visibleW = visibleH * (camera.aspect || (innerWidth / Math.max(1, innerHeight)) || 1.78);
-  var bounds = getStageLyricLockBounds();
   var skullSafe = !!(fx && fx.preset === SKULL_PRESET_INDEX);
-  var safeW = Math.max(visibleW * (skullSafe ? 0.36 : 0.42), visibleW * (skullSafe ? 0.70 : 0.84) - Math.abs(layoutX || 0) * (skullSafe ? 1.36 : 1.22));
   var safeH = Math.max(visibleH * (skullSafe ? 0.16 : 0.18), visibleH * (skullSafe ? 0.34 : 0.44) - Math.abs(layoutY || 0) * (skullSafe ? 0.98 : 0.82));
-  var scaledW = Math.max(0.01, bounds.w * layoutScale);
-  var scaledH = Math.max(0.01, bounds.h * layoutScale);
-  var viewportFit = Math.min(1, safeW / scaledW, safeH / scaledH);
+  var scaledH = Math.max(0.01, getStageLyricLockBounds() * layoutScale);
+  var viewportFit = Math.min(1, safeH / scaledH);
   var lockScaleCap = Math.min(1, (skullSafe ? 0.94 : LYRIC_CAMERA_LOCK_MAX_SCALE) / layoutScale);
   return clampRange(Math.min(viewportFit, lockScaleCap), skullSafe ? 0.36 : 0.42, 1);
 }
@@ -11525,6 +11532,7 @@ function updateSingleStageLyricTranslation() {
   var gap = 1.02 * lyricLineHeightFactor() * Math.max(data.textWorldH, subtitleHeight);
   subtitle.position.y = -gap;
   data.subtitle = subtitle;
+  data.subtitleGap = gap;
   data.subtitleWorldW = row.worldW * row.mask.textWidth / row.mask.width;
   data.subtitleBlockH = gap + (data.textWorldH + subtitleHeight) / 2;
   mesh.add(subtitle);
@@ -12256,6 +12264,57 @@ function lyricRowPlaneSize(mask) {
   var worldH = worldW * ((mask && mask.height || 384) / Math.max(1, mask && mask.width || 2048));
   return { worldW: worldW, worldH: worldH };
 }
+function lyricViewportSafeMarginPx(viewportWidth) {
+  return clampRange(Math.max(1, Number(viewportWidth) || 1) * 0.045, 42, 92);
+}
+function lyricViewportFitRatio(bound, centerX, centerW, halfWidthX, halfWidthW) {
+  if (!isFinite(centerW) || centerW <= 0) return 1;
+  // Solve |x| <= bound * w at both ends in clip space. Yaw can put the
+  // ends at different depths, so fitting after the perspective divide drifts.
+  var left = Math.abs(halfWidthX + bound * halfWidthW);
+  var right = Math.abs(halfWidthX - bound * halfWidthW);
+  var leftFit = left > 1e-8 ? (bound * centerW + centerX) / left : 1;
+  var rightFit = right > 1e-8 ? (bound * centerW - centerX) / right : 1;
+  return clampRange(Math.min(leftFit, rightFit), 0.22, 1);
+}
+var lyricViewportProjection = null;
+var lyricViewportClipTransform = null;
+var lyricViewportBound = 0;
+function prepareStageLyricViewportFit(group) {
+  lyricViewportBound = 0;
+  if (!group.visible || !camera || innerWidth <= 1) return;
+  if (!lyricViewportProjection) {
+    lyricViewportProjection = new THREE.Matrix4();
+    lyricViewportClipTransform = new THREE.Matrix4();
+  }
+  camera.updateMatrixWorld();
+  group.updateWorldMatrix(true, false);
+  lyricViewportProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+  lyricViewportBound = 1 - 2 * Math.min(lyricViewportSafeMarginPx(innerWidth) / innerWidth, 0.25);
+}
+function lyricLineLiveViewportScale(mesh, textWorldWidth) {
+  if (!lyricViewportBound || !(textWorldWidth > 0)) return 1;
+  mesh.updateWorldMatrix(false, false);
+  var clip = lyricViewportClipTransform.multiplyMatrices(lyricViewportProjection, mesh.matrixWorld).elements;
+  var halfWidth = textWorldWidth * 0.5;
+  return lyricViewportFitRatio(lyricViewportBound, clip[12], clip[15], clip[0] * halfWidth, clip[3] * halfWidth);
+}
+function fitSingleStageLyric(mesh, data) {
+  if (!mesh.visible || data.rowMode || !lyricViewportBound) return;
+  data.scaleBeforeViewportFit = mesh.scale.x;
+  var primaryFit = lyricLineLiveViewportScale(mesh, data.textWorldW);
+  var subtitle = data.subtitle;
+  if (subtitle) {
+    subtitle.position.y = -data.subtitleGap;
+    subtitle.scale.setScalar(1);
+    var subtitleFit = lyricLineLiveViewportScale(subtitle, data.subtitleWorldW);
+    // The subtitle is a child of the primary group. Preserve its authored
+    // position and size while applying the two independent fit factors.
+    subtitle.position.y /= primaryFit;
+    subtitle.scale.setScalar(subtitleFit / primaryFit);
+  }
+  mesh.scale.multiplyScalar(primaryFit);
+}
 function buildLyricRowMesh(text, opts) {
   opts = opts || {};
   var isTranslation = opts.kind === 'translation';
@@ -12304,7 +12363,7 @@ function buildLyricRowMesh(text, opts) {
   group.userData.row = {
     mask: mask, textMesh: textMesh, readability: readability,
     textMat: textMat, readabilityMat: readabilityMat, useShader: !isTranslation,
-    worldW: worldW, worldH: worldH,
+    worldW: worldW, worldH: worldH, textWorldW: worldW * mask.textWidth / mask.width,
     kind: opts.kind || 'context'
   };
   return group;
@@ -12542,8 +12601,9 @@ function tickStageLyricRows(dt) {
     else data.textMat.opacity = row.alpha;
     data.readabilityMat.opacity = row.alpha * 0.5 * profile.readability;
     var breathe = Math.sin(ctx.t * 0.62 + row.lineIdx * 1.7) * 0.012;
-    mesh.scale.setScalar(scale + breathe);
     mesh.position.set(0, y, zBase - Math.min(5.5, depthAbs) * 0.145 + translationFocus * 0.065);
+    mesh.scale.setScalar(scale + breathe);
+    if (row.alpha > 0.015 && lyricViewportBound) mesh.scale.multiplyScalar(lyricLineLiveViewportScale(mesh, data.textWorldW));
     if (row.state === 'out' && row.alpha < 0.015) {
       disposeLyricMesh(mesh);
       rows.splice(i, 1);
@@ -12677,6 +12737,7 @@ function tickStageLyricMesh(mesh, isCurrent) {
       mesh.position.z += ((1.48 + Math.cos(t * 0.48 + seed) * 0.080) - mesh.position.z) * 0.080;
       mesh.rotation.z = Math.sin(t * 0.34 + seed) * 0.018;
     }
+    if (lyricViewportBound) fitSingleStageLyric(mesh, data);
     if (data.sparks && data.sparkMat) data.sparks.visible = lyricParticlesEnabled || getLyricSparkOpacity(data) > 0.015;
     if (data.sparks && data.basePositions) {
       var pos = data.sparks.geometry.attributes.position;
@@ -12718,6 +12779,7 @@ function tickStageLyricMesh(mesh, isCurrent) {
   mesh.position.z -= dt * 0.26;
   mesh.position.y += dt * 0.08;
   mesh.scale.setScalar(0.98 - a * 0.06);
+  if (lyricViewportBound) fitSingleStageLyric(mesh, data);
   return a < 1;
 }
 
@@ -12815,7 +12877,7 @@ function updateStageLyrics3D(dt, frameShelfState) {
   var lockDistance = lockBaseDistance + layoutZ;
   var cameraLockedLyrics = (fx.lyricCameraLock || wallpaperLyricLock) && camera;
   var skullLyricEdgeGuard = !!(fx && fx.preset === SKULL_PRESET_INDEX && (orbit.centerLocked || orbit.recentering));
-  var lockFit = (cameraLockedLyrics || skullLyricEdgeGuard || skullMouthLyrics) ? lyricCameraLockFit(layoutScale, layoutX, layoutY, skullMouthLyrics ? Math.max(2.2, 4.4 + layoutZ) : lockDistance) : 1;
+  var lockFit = (cameraLockedLyrics || skullLyricEdgeGuard || skullMouthLyrics) ? lyricCameraLockFit(layoutScale, layoutY, skullMouthLyrics ? Math.max(2.2, 4.4 + layoutZ) : lockDistance) : 1;
   if (skullMouthLyrics) lockFit = Math.min(lockFit, 1.12);
   if (!isFinite(stageLyrics.lockFitScale)) stageLyrics.lockFitScale = 1;
   stageLyrics.lockFitScale += (lockFit - stageLyrics.lockFitScale) * (lockFit < stageLyrics.lockFitScale ? 0.18 : 0.10);
@@ -12883,6 +12945,7 @@ function updateStageLyrics3D(dt, frameShelfState) {
   stageLyricTickCtx.shelfDetailOpen = shelfDetailOpen;
   stageLyricTickCtx.lyricGlowStrength = lyricGlowStrength;
   stageLyricTickCtx.glowDrive = glowDrive;
+  prepareStageLyricViewportFit(stageLyrics.group);
   stageLyricTickCtx.skullMouthLyrics = skullMouthLyrics;
   tickStageLyricRows(dt);
   tickStageLyricMesh(stageLyrics.current, true);
@@ -22806,7 +22869,8 @@ function createLocalPlaylist(name, song) {
     updatedAt: now,
     songRefs: []
   };
-  if (song && song.type === 'local') playlist.songRefs.push(localPlaylistRefForSong(song));
+  var initialSongs = Array.isArray(song) ? song : [song];
+  playlist.songRefs = initialSongs.filter(function(entry){ return entry && entry.type === 'local'; }).map(localPlaylistRefForSong);
   var list = readLocalPlaylists();
   list.push(playlist);
   writeLocalPlaylists(list);
@@ -32662,10 +32726,13 @@ function renderLocalLibraryPlaylistPanel(opts) {
     var selectedTitle = selectedSpecial ? '特别喜欢' : selectedCustom.name;
     var storedCount = selectedSpecial ? readSpecialLikedSongRefs().length : selectedCustom.songRefs.length;
     var unresolvedCount = Math.max(0, storedCount - songs.length);
+    var exportTitle = escHtml(uiText('导出 M3U8'));
     html += '<div class="local-playlist-view-head">' +
       '<div style="min-width:0;flex:1"><div class="pl-name">' + escHtml(selectedTitle) + '</div><div class="pl-sub">' + storedCount + ' 首' + (unresolvedCount ? ' · ' + unresolvedCount + ' 首等待重新导入对应文件' : ' · 独立播放队列') + '</div></div>' +
       '<div class="local-playlist-view-actions">' +
         '<button class="fx-mini-btn ghost" type="button" data-selected-playlist-play="1">播放全部</button>' +
+        '<button class="fx-mini-btn ghost" type="button" data-selected-playlist-export="1" aria-label="' + exportTitle + '" title="' + exportTitle + '">' +
+          '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M5 15v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4"/></svg></button>' +
         (selectedCustom ? '<button class="fx-mini-btn ghost" type="button" data-selected-playlist-rename="1">改名</button><button class="fx-mini-btn ghost danger" type="button" data-selected-playlist-delete="1">删除</button>' : '') +
         '<button class="fx-mini-btn ghost" type="button" data-selected-playlist-back="1">返回</button>' +
       '</div>' +
@@ -32802,6 +32869,13 @@ function renderMyPodcastCollections(opts) {
   renderLocalLibraryPlaylistPanel(opts || {});
 }
 document.getElementById('pl-list').addEventListener('click', function(e){
+  var selectedExport = e.target && e.target.closest ? e.target.closest('[data-selected-playlist-export]') : null;
+  if (selectedExport) {
+    e.preventDefault();
+    e.stopPropagation();
+    if (globalThis.MineradioPlaylistExchange) globalThis.MineradioPlaylistExchange.exportFile(localLibraryPlaylistSelection);
+    return;
+  }
   var selectedPlay = e.target && e.target.closest ? e.target.closest('[data-selected-playlist-play]') : null;
   if (selectedPlay) {
     e.preventDefault();
@@ -33064,6 +33138,7 @@ function setProgressVisual(percent) {
 function updatePlaybackProgressUi() {
   var durationSec = getPlaybackDurationSeconds();
   var currentSec = getPlaybackCurrentSeconds();
+  if (globalThis.MineradioTrackMoments) globalThis.MineradioTrackMoments.syncProgress();
   if (durationSec > 0 && currentSec > durationSec) currentSec = durationSec;
   var visualPercent = durationSec > 0 ? (currentSec / durationSec * 100) : 0;
   var prevPercent = playbackProgressUiState.lastPercent;
@@ -33628,6 +33703,7 @@ function seekFromProgressPointer(e, emitParticles) {
 }
 var progressBar = document.getElementById('progress-bar');
 progressBar.addEventListener('pointerdown', function(e){
+  if (e.target && e.target.closest && e.target.closest('#moment-markers, #moments-btn')) return;
   if (!audio || !audio.duration || progressDragState.active || (e.pointerType === 'mouse' && e.button !== 0)) return;
   progressDragState.active = true;
   progressDragState.pointerId = e.pointerId;
@@ -47391,7 +47467,8 @@ async function collectMineradioBackupPayload() {
     database: {
       songs: songs, playlists: playlists, favorites: favorites, history: history,
       lyrics: await mineradioBackupCollectLyrics(index),
-      lyricTranslations: await mineradioBackupCollectLyricTranslations(index)
+      lyricTranslations: await mineradioBackupCollectLyricTranslations(index),
+      moments: globalThis.MineradioTrackMoments ? globalThis.MineradioTrackMoments.collectPortable(index) : null
     },
     config: {
       theme: {
@@ -47474,6 +47551,7 @@ function parseMineradioBackupText(text) {
       // 老版没有 lyrics 段：保留本机歌词；新版显式空数组则表示清空。
       lyrics: Array.isArray(database.lyrics) ? database.lyrics : null,
       lyricTranslations: Array.isArray(database.lyricTranslations) ? database.lyricTranslations : null,
+      moments: Array.isArray(database.moments) ? database.moments : null,
       history: {
         updatedAt: Number(history.updatedAt) || 0,
         records: Array.isArray(history.records) ? history.records : [],
@@ -47671,6 +47749,9 @@ async function applyMineradioBackup(payload) {
   var restoredStats = await mineradioBackupRestoreStats(payload.database, folders, api);
   await mineradioBackupRestoreLyrics(payload.database.lyrics, folders);
   var restoredTranslations = await mineradioBackupRestoreLyricTranslations(payload.database.lyricTranslations, folders, api);
+  if (globalThis.MineradioTrackMoments && !globalThis.MineradioTrackMoments.restorePortable(payload.database.moments, function(entry){
+    return mineradioBackupIdentity(entry, folders);
+  })) throw new Error(uiText('时刻保存失败'));
   var i = 0;
   // config.player：只认白名单键，备份文件塞不进任意 localStorage 键。
   var player = payload.config.player || {};

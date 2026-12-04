@@ -7,6 +7,7 @@ import type { LocalCommand } from './useLibraryPage';
 import { formatTime } from './formatTime';
 import PlaylistSwitcher from './PlaylistSwitcher';
 import LocalControlSlot from './LocalControlSlot';
+import { TrackMomentButton, TrackMomentMarkers } from './LocalTrackMoments';
 
 // src/mineradio/local/PlayerControls.tsx
 // Transport shares the host's sole audio output; the continuous playhead stays outside React state.
@@ -74,12 +75,16 @@ export default function PlayerControls({ state, currentTime, command, onQueue, o
     return <footer className="local-controls" data-testid="local-controls">
         <div className="local-playhead">
             <span ref={elapsed}>00:00</span>
-            <input ref={progress} data-testid="local-seek" aria-label={t('seek')} type="range" min="0" max={duration || 1} step="0.05" defaultValue="0" disabled={!duration}
-                onPointerDown={(event) => { dragging.current = true; event.currentTarget.setPointerCapture(event.pointerId); }}
-                onPointerUp={(event) => { dragging.current = false; run('seek', { seconds: Number(event.currentTarget.value) }); }}
-                onPointerCancel={() => { dragging.current = false; }}
-                onChange={(event) => { if (!dragging.current) run('seek', { seconds: Number(event.currentTarget.value) }); }} />
+            <div className="local-playhead-track">
+                <input ref={progress} data-testid="local-seek" aria-label={t('seek')} type="range" min="0" max={duration || 1} step="0.05" defaultValue="0" disabled={!duration}
+                    onPointerDown={(event) => { dragging.current = true; event.currentTarget.setPointerCapture(event.pointerId); }}
+                    onPointerUp={(event) => { dragging.current = false; run('seek', { seconds: Number(event.currentTarget.value) }); }}
+                    onPointerCancel={() => { dragging.current = false; }}
+                    onChange={(event) => { if (!dragging.current) run('seek', { seconds: Number(event.currentTarget.value) }); }} />
+                <TrackMomentMarkers duration={duration} />
+            </div>
             <span>{formatTime(duration)}</span>
+            <TrackMomentButton />
         </div>
         <div className="local-transport">
             <div className="local-transport-side">

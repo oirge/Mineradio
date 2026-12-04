@@ -13,6 +13,8 @@ const ENGLISH = Object.freeze({
   '退出 Mineradio': 'Quit Mineradio',
   '导出 Mineradio 备份': 'Export Mineradio backup',
   '导入 Mineradio 备份': 'Import Mineradio backup',
+  '导入 M3U 歌单': 'Import M3U playlist',
+  '导出 M3U8 歌单': 'Export M3U8 playlist',
   'Mineradio 备份': 'Mineradio backup',
   '所有文件': 'All files',
   '导出 Mineradio 存档': 'Export Mineradio settings',

@@ -1,0 +1,1 @@
+var e=e=>{let t=Number.isFinite(e)?Math.max(0,Math.floor(e)):0;return`${Math.floor(t/60).toString().padStart(2,`0`)}:${(t%60).toString().padStart(2,`0`)}`};export{e as t};

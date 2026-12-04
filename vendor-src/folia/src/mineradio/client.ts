@@ -28,6 +28,18 @@ export interface HostPage<T> {
     limit: number;
 }
 
+export interface HostTrackMoment {
+    id: string;
+    at: number;
+    text: string;
+}
+
+export interface HostTrackMoments {
+    trackId: string;
+    revision: number;
+    items: HostTrackMoment[];
+}
+
 export interface HostAudioChain {
     enabled: boolean; gains: number[]; preset: string; profileName: string;
     preampDb: number; autoPreamp: boolean; limiterEnabled: boolean; limiterThresholdDb: number;
@@ -65,6 +77,7 @@ export interface HostState {
     queueRevision: string | number;
     libraryRevision: string | number;
     lyricsRevision: string | number;
+    momentRevision?: number | null;
     interface: 'folia' | 'mineradio';
 }
 

@@ -11,6 +11,7 @@ import { useLatticeExpansionSettled } from '../useLatticeExpansionSettled';
 import { prewarmLatticeLyrics } from '../lyrics/prewarmLatticeLyrics';
 import { useRadioCoverTint } from './useRadioCoverTint';
 import { useRadioCardTilt } from './useRadioCardTilt';
+import { nextRadioRevealStage, radioRevealDelayMs, type RadioRevealStage } from './radioCardReveal';
 import { radioCardRect, radioRedactionWidths, radioStationDrop, type RadioCardRole, type RadioMetrics } from './radioWallModel';
 
 // src/components/app/lattice/radio/RadioCard.tsx
@@ -131,12 +132,20 @@ function RadioCard({
     // （180° → 0°），不另翻。
     const [spin, setSpin] = useState<{ count: number; direction: 1 | -1 }>({ count: 0, direction: 1 });
     const [shown, setShown] = useState({ role, revealed });
+    const [revealStage, setRevealStage] = useState<RadioRevealStage>(revealed ? 'done' : 'back');
     if (shown.role !== role || shown.revealed !== revealed) {
         setShown({ role, revealed });
+        if (revealed && !shown.revealed && !reducedMotion) setRevealStage('back');
         if (role === 'now' && shown.role !== 'now' && shown.revealed) {
             setSpin(value => ({ count: value.count + 1, direction: shown.role === 'played' ? 1 : -1 }));
         }
     }
+    if (revealed && reducedMotion && revealStage !== 'done') setRevealStage('done');
+    useEffect(() => {
+        if (!revealed || reducedMotion || revealStage === 'done') return;
+        const timer = setTimeout(() => setRevealStage(nextRadioRevealStage(revealStage, reducedMotion)), radioRevealDelayMs(revealStage));
+        return () => clearTimeout(timer);
+    }, [reducedMotion, revealStage, revealed]);
     const [spinScope, animateSpin] = useAnimate<HTMLDivElement>();
     useEffect(() => {
         if (spin.count === 0 || reducedMotion) return;
@@ -154,7 +163,8 @@ function RadioCard({
             element.style.transform = '';
         };
     }, [animateSpin, reducedMotion, spin, spinScope]);
-    const faceAngle = revealed ? 0 : 180;
+    const frontVisible = revealed && (reducedMotion || revealStage !== 'back');
+    const faceAngle = frontVisible ? 0 : 180;
     // Metro 式的倾斜按压：指针所在的那一点往里压。正中那张大卡上有歌词和控制条，压得浅一些。
     const tilt = useRadioCardTilt({
         maxDeg: expanded ? 2.5 : 7,
@@ -180,8 +190,9 @@ function RadioCard({
         if (rests && !restedRef.current) onAnimationComplete();
         restedRef.current = rests;
     }, [onAnimationComplete, rests]);
-    const showsLyrics = expanded && settled && rests && !dragging;
+    const showsLyrics = expanded && settled && rests && !dragging && (reducedMotion || revealStage === 'done');
     const coverUrl = useLatticePosterArtwork(tile.coverUrl, Math.max(rest.width, rest.height) * pixelRatio);
+    const showsRevealArtwork = revealed && !reducedMotion && revealStage !== 'done' && Boolean(coverUrl);
     // 背面：取样回来之前是中性色，回来后颜色过渡过去，不硬切；取不到时退回按 id 算的颜色、没有模糊封面。
     const cover = useRadioCoverTint(tile.coverUrl, { deferred: entering });
     const tint = cover.settled ? cover.color ?? fallbackTint(tile.id) : null;
@@ -251,6 +262,7 @@ function RadioCard({
             className={`lattice-radio-card ${isNow ? 'is-now' : `is-${role}`} ${revealed ? 'is-revealed' : ''} ${focused ? 'is-focused' : ''}`}
             data-radio-card={offset}
             data-radio-now={isNow || undefined}
+            data-reveal-stage={revealed ? revealStage : 'hidden'}
             style={{ x, y, width, height, rotate, zIndex: 20 - Math.min(19, Math.abs(slot) * 4) }}
             onClick={handleClick}
             onDoubleClick={handleDoubleClick}
@@ -289,8 +301,12 @@ function RadioCard({
                                 ref={chrome.articleRef}
                                 className={`lattice-poster lattice-radio-face is-front ${isNow ? 'is-current' : ''} ${expanded ? 'is-expanded' : ''}`}
                                 style={{ backgroundImage: coverUrl ? `url("${coverUrl}")` : undefined }}
-                                aria-hidden={!revealed}
+                                aria-hidden={!frontVisible}
                             >
+                                {revealed && revealStage === 'flip' && !reducedMotion && coverUrl && (
+                                    <span key={`focus-${tile.id}`} className="lattice-radio-focus"
+                                        style={{ backgroundImage: `url("${coverUrl}")` }} aria-hidden />
+                                )}
                                 <span className="lattice-poster-shade" />
                                 <span className="lattice-poster-lights-out" />
                                 <span className="lattice-poster-tint" />
@@ -304,13 +320,13 @@ function RadioCard({
                                         <small>{tile.artist}</small>
                                     </span>
                                 )}
-                                {focused && !isNow && revealed && (
+                                {focused && !isNow && frontVisible && (
                                     // 浏览到正中的别的歌：右下角一枚播放按钮，点一下就播放（和队列墙展开海报上的播放键对应）；
                                     // 双击整张卡、按回车也播放。
                                     <button type="button" className="lattice-radio-play-hint" aria-label={t('player.play')}
                                         title={t('player.play')} onClick={event => { if (event.detail < 2) onPlay(tile); }}><Play /></button>
                                 )}
-                                {expanded && (
+                                {expanded && frontVisible && (
                                     <div className="lattice-poster-controls">
                                         <LatticePlaybackControls
                                             revealed={chrome.revealed}
@@ -332,10 +348,20 @@ function RadioCard({
                                 aria-hidden
                             >
                                 {cover.veil && <span className="lattice-radio-veil" />}
+                                {showsRevealArtwork && (
+                                    <span key={`unveil-${tile.id}`} className="lattice-radio-unveil"
+                                        style={{ backgroundImage: `url("${coverUrl}")` }} aria-hidden />
+                                )}
                                 <span className="lattice-radio-reeds" />
                                 <span className="lattice-radio-redaction">
-                                    <i style={{ width: `${redaction.title}%` }} />
-                                    <i style={{ width: `${redaction.artist}%` }} />
+                                    <i className="lattice-radio-redaction-line" style={{ width: `${redaction.title}%` }}>
+                                        <b className="lattice-radio-redaction-text">{tile.title}</b>
+                                        <b className="lattice-radio-redaction-bar" />
+                                    </i>
+                                    <i className="lattice-radio-redaction-line" style={{ width: `${redaction.artist}%` }}>
+                                        <b className="lattice-radio-redaction-text">{tile.artist}</b>
+                                        <b className="lattice-radio-redaction-bar" />
+                                    </i>
                                 </span>
                             </div>
                         </motion.div>

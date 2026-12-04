@@ -122,7 +122,7 @@ export function useLocalPlayer(): LocalPlayer {
             if (value && typeof value === 'object' && 'currentTrack' in value && 'position' in value) {
                 snapshotRequest++;
                 applyState(value as HostState);
-            } else if (!['listTracks', 'listPlaylists', 'getQueue', 'getLyrics'].includes(method)) {
+            } else if (!['listTracks', 'listPlaylists', 'getQueue', 'getLyrics', 'openTrackMoments'].includes(method)) {
                 void refreshState();
             }
         };

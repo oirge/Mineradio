@@ -24,6 +24,7 @@ const PERSISTENT_UI_STATE_KEYS = [
   'mineradio-queue-snapshots-v1',
   'mineradio-special-liked-playlist-v1',
   'mineradio-local-playlists-v1',
+  'mineradio-track-moments-v1',
   'mineradio-local-playback-source-v1',
   'mineradio-user-fx-archives-v1',
   'mineradio-plugins-v1',
@@ -79,6 +80,8 @@ contextBridge.exposeInMainWorld('desktopWindow', {
   // 整机备份：走独立的 .backup 扩展名通道，和只认 .json 的音效档案 / 插件导入分开。
   exportBackupFile: (payload) => ipcRenderer.invoke('mineradio-export-backup-file', payload || {}),
   importBackupFile: () => ipcRenderer.invoke('mineradio-import-backup-file'),
+  importM3uFile: () => ipcRenderer.invoke('mineradio-import-m3u-file'),
+  exportM3uFile: payload => ipcRenderer.invoke('mineradio-export-m3u-file', payload),
   importPluginFile: () => ipcRenderer.invoke('mineradio-import-plugin-file'),
   beginVideoExport: payload => ipcRenderer.invoke('mineradio-video-export-begin', payload || {}),
   appendVideoExportChunk: payload => ipcRenderer.invoke('mineradio-video-export-append', payload || {}),

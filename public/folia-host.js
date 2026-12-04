@@ -147,6 +147,7 @@
       muted: volume <= 0 || !!(media && media.muted), playMode: global.playMode || 'loop',
       playbackPlaylistId: playbackPlaylistId, playbackPlaylistName: playbackPlaylistName,
       queueRevision: queueRevision, libraryRevision: libraryRevision, lyricsRevision: lyricsRevision,
+      momentRevision: global.MineradioTrackMoments ? global.MineradioTrackMoments.currentRevision() : null,
       uiLanguage: global.uiLanguage === 'en' ? 'en' : 'zh-CN',
       interface: active ? 'folia' : 'mineradio'
     };
@@ -766,6 +767,16 @@
       case 'stopVideoExport': return videoExport ? videoExport.stop() : { supported: false, status: 'idle', progress: 0, elapsed: 0 };
       case 'cancelVideoExport': return videoExport ? videoExport.cancel() : { supported: false, status: 'idle', progress: 0, elapsed: 0 };
       case 'getState': return getState();
+      case 'getTrackMoments': {
+        var moments = global.MineradioTrackMoments && global.MineradioTrackMoments.current();
+        return moments && moments.trackId === params.trackId ? moments : null;
+      }
+      case 'openTrackMoments':
+        return { ok: typeof params.trackId === 'string' && !!params.trackId && !!global.MineradioTrackMoments
+          && global.MineradioTrackMoments.open(params.trackId) };
+      case 'seekTrackMoment':
+        if (global.MineradioTrackMoments) global.MineradioTrackMoments.seek(params.trackId, params.id);
+        return getState();
       case 'getAnalysis': return getAnalysis();
       case 'setUiLanguage':
         if (params.language !== 'en' && params.language !== 'zh-CN') fail('INVALID_LANGUAGE', '不支持的界面语言');
@@ -952,6 +963,13 @@
         call('refreshLocalPlaylistSurfaces', 'folia-playlist-order'); return { ok: true, count: refs.length };
       }
       case 'importFolder': await call('openLocalFolderImport'); libraryRevision++; return { ok: true };
+      case 'importM3u':
+        if (global.MineradioPlaylistExchange) void global.MineradioPlaylistExchange.importFile();
+        return { ok: !!global.MineradioPlaylistExchange };
+      case 'exportM3u':
+        if (params.id !== 'special-liked') editablePlaylist(params.id);
+        if (global.MineradioPlaylistExchange) void global.MineradioPlaylistExchange.exportFile(params.id);
+        return { ok: !!global.MineradioPlaylistExchange };
       case 'importFiles': {
         var input = document.getElementById('file-input');
         if (!input) fail('HOST_NOT_READY', '文件选择器未准备好'); input.click(); return { ok: true };

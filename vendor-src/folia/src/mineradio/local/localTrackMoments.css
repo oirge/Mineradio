@@ -1,0 +1,49 @@
+.local-playhead-track {
+    position: relative;
+    display: flex;
+    flex: 1 1 0;
+    min-width: 0;
+}
+.local-moment-markers {
+    position: absolute;
+    z-index: 2;
+    inset: 0;
+    pointer-events: none;
+}
+.local-player button.local-moment-marker {
+    position: absolute;
+    top: 50%;
+    display: grid;
+    place-items: center;
+    width: 12px;
+    height: 16px;
+    min-height: 0;
+    padding: 0;
+    border-radius: 4px;
+    background: transparent;
+    transform: translate(-50%, -50%);
+    pointer-events: auto;
+}
+.local-moment-marker::after {
+    content: "";
+    width: 4px;
+    height: 9px;
+    border-radius: 2px;
+    background: var(--local-accent);
+    box-shadow: 0 0 0 1px var(--local-bg);
+}
+.local-moment-marker:hover::after { height: 12px; }
+.local-player button.local-moment-marker:active { transform: translate(-50%, -50%); }
+.local-player button.local-moments-trigger {
+    display: grid;
+    flex: 0 0 24px;
+    width: 24px;
+    height: 24px;
+    min-height: 0;
+    place-items: center;
+    padding: 0;
+    border-radius: 6px;
+    color: var(--local-text);
+}
+.local-player button.local-moments-trigger:hover { background: var(--local-hover); color: var(--local-accent); }
+.local-player button:is(.local-moments-trigger,.local-moment-marker):focus-visible { outline: 2px solid var(--local-accent); outline-offset: 1px; }

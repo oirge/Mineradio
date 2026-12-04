@@ -36,10 +36,10 @@ test('真实文件选择处理器在英文模式翻译标题和筛选器并保�
       showSaveDialog: async (_owner, value) => { options.push(value); return { canceled: true }; } },
   });
   for (const [name, callback] of handlers) {
-    const result = await callback({});
+    const result = await callback({}, name === 'mineradio-export-m3u-file' ? { name: 'test', entries: [] } : undefined);
     assert.equal(result.canceled, true, name);
   }
-  assert.equal(options.length, 5);
+  assert.equal(options.length, 7);
   for (const option of options) {
     assert.doesNotMatch(option.title, /\p{Script=Han}/u);
     for (const filter of option.filters) assert.doesNotMatch(filter.name, /\p{Script=Han}/u);

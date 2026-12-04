@@ -1,7 +1,8 @@
 import type { MotionValue } from 'framer-motion';
+import { TrackMomentButton, TrackMomentMarkers } from './LocalTrackMoments';
 
 // src/mineradio/local/LocalProgressExtensions.tsx
-// Preserve the upstream ProgressBar while leaving its optional extension slots empty.
+// The embedded ProgressBar's optional slots are backed by the host.
 type ProgressContext = {
     currentTime: MotionValue<number>;
     duration: number;
@@ -10,5 +11,7 @@ type ProgressContext = {
     colors: { fill: string; track: string; text: string };
 };
 export const useFoliumProgressContext = (context: ProgressContext): ProgressContext => context;
-export const FoliumControlButtonSlot = (_props: { slot: string; ctx: ProgressContext; collapsed?: boolean }) => null;
-export const FoliumProgressLayers = (_props: { ctx: ProgressContext }) => null;
+export const FoliumControlButtonSlot = ({ slot, ctx }: { slot: string; ctx: ProgressContext; collapsed?: boolean }) =>
+    slot === 'progress.trailing' && !ctx.disabled ? <TrackMomentButton /> : null;
+export const FoliumProgressLayers = ({ ctx }: { ctx: ProgressContext }) =>
+    ctx.disabled ? null : <TrackMomentMarkers duration={ctx.duration} />;

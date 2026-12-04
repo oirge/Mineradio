@@ -626,6 +626,16 @@ body.home-controls-locked #bottom-bar{opacity:0!important;pointer-events:none!im
 #bottom-bar.stage-mode{bottom:14px;width:calc(100vw - 56px)}
 #progress-bar{position:relative;z-index:1;align-self:center;width:calc(100% - clamp(86px,10vw,156px));height:4px;margin:4px auto 1px;background:rgba(255,255,255,0.095);border-radius:999px;cursor:pointer;transition:height .2s,background .2s,box-shadow .2s,width .2s;overflow:visible;box-shadow:inset 0 1px 1px rgba(255,255,255,.12),inset 0 -1px 1px rgba(0,0,0,.20)}
 #progress-bar:hover,#progress-bar.is-dragging{height:5px;background:rgba(255,255,255,.14);box-shadow:0 0 18px rgba(var(--fc-accent-rgb),.10),inset 0 1px 1px rgba(255,255,255,.18)}
+#moment-markers{position:absolute;inset:0;pointer-events:none;z-index:1}
+.moment-marker,#moments-btn{position:absolute;top:50%;display:grid;place-items:center;border:0;background:transparent;color:inherit;cursor:pointer;padding:0}
+.moment-marker{width:14px;height:18px;transform:translate(-50%,-50%);pointer-events:auto}
+.moment-marker::after{content:"";width:4px;height:10px;border-radius:2px;background:var(--champagne,#f4d28a);box-shadow:0 0 0 1px #0009}
+.moment-marker:hover::after,.moment-marker:focus-visible::after{height:13px}
+#moments-btn{left:calc(100% + 8px);width:28px;height:24px;transform:translateY(-50%);border-radius:7px;color:var(--champagne,#f4d28a)}
+#moments-btn:hover:enabled{background:rgba(244,210,138,.14)}
+#moments-btn:disabled{opacity:.3;cursor:default}
+.moment-marker:focus-visible,#moments-btn:focus-visible{outline:2px solid currentColor;outline-offset:1px}
+#progress-bar.is-dragging .moment-marker{pointer-events:none}
 #progress-fill{height:100%;width:0%;background:linear-gradient(90deg,rgba(255,255,255,.92),rgba(var(--fc-accent-rgb),.74));border-radius:999px;transition:width .12s linear;box-shadow:0 0 16px rgba(var(--fc-accent-rgb),.18)}
 #progress-thumb{position:absolute;left:0;top:50%;width:13px;height:13px;border-radius:50%;background:radial-gradient(circle at 34% 28%,#fff 0,#fff 28%,rgba(194,235,255,.86) 74%);box-shadow:0 0 0 1px rgba(255,255,255,.34),0 0 18px rgba(178,229,255,.28);transform:translate(-50%,-50%) scale(.72);opacity:0;pointer-events:none;transition:opacity .16s,transform .16s}
 #progress-bar:hover #progress-thumb,#progress-bar.is-dragging #progress-thumb{opacity:1;transform:translate(-50%,-50%) scale(1)}
@@ -941,6 +951,30 @@ body.login-guide-active #login-guide-canvas{opacity:1}
 .modal-mask::before{content:none}
 .modal{position:relative;background:linear-gradient(180deg,rgba(24,23,26,0.96),rgba(12,11,12,0.92));border:1px solid rgba(244,210,138,0.16);border-radius:18px;padding:32px;max-width:380px;width:90vw;text-align:center;box-shadow:0 26px 90px rgba(0,0,0,.56),0 0 0 1px rgba(255,255,255,.035),inset 0 1px 0 rgba(255,255,255,.07);will-change:opacity,transform,filter}
 .modal h2{font-size:18px;font-weight:500;letter-spacing:.5px;margin-bottom:18px;color:rgba(255,255,255,0.95)}
+:is(#moments-modal,#playlist-transfer-dialog){position:fixed;inset:0;margin:auto;box-sizing:border-box;width:min(460px,calc(100% - 32px));max-width:none;max-height:calc(100% - 36px);overflow:auto;padding:22px;border-radius:8px;color:#fff;text-align:left}
+:is(#moments-modal,#playlist-transfer-dialog)::backdrop{background:#08090bb5}
+:is(#moments-modal,#playlist-transfer-dialog) h2{font-size:17px;letter-spacing:0;margin:0 0 5px;overflow-wrap:anywhere}
+:is(#moments-modal,#playlist-transfer-dialog) .btn-row{justify-content:flex-end}
+#playlist-transfer-status{font-size:13px;color:#d0cdd4;margin:8px 0}
+#playlist-transfer-report details{margin:6px 0;padding:6px 8px;background:#ffffff0b;border-radius:6px;font-size:12px}
+#playlist-transfer-report summary{cursor:pointer;min-height:24px;display:list-item}
+#playlist-transfer-report ul{max-height:155px;overflow:auto;padding-left:20px;overflow-wrap:anywhere;color:#d0cdd4}
+#playlist-transfer-name-field:not([hidden]){display:grid;gap:5px;margin-top:14px;font-size:12px}
+#playlist-transfer-name,.moments-add-row input{width:100%;min-width:0;box-sizing:border-box;border:1px solid #ffffff29;border-radius:6px;padding:8px;color:#fff;background:#ffffff0c;font:inherit;font-size:13px}
+#playlist-transfer-confirm:disabled{opacity:.48;cursor:default}
+.moments-current{font-size:13px;color:#d0cdd4;margin-bottom:18px;overflow-wrap:anywhere}
+.moments-add-row{display:grid;grid-template-columns:minmax(42px,auto) minmax(0,1fr) auto;align-items:center;gap:8px}
+.moments-add-row button{padding-inline:11px;letter-spacing:0}
+.moments-time{font-variant-numeric:tabular-nums;font-size:12px;color:var(--champagne,#f4d28a)}
+.moments-list{margin-top:12px;max-height:min(280px,45vh);overflow:auto;overscroll-behavior:contain}
+.moments-list p,#moments-status{font-size:12px;color:#c2bec9}
+#moments-status{min-height:1.3em;margin-top:8px}
+.moment-row{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:start;gap:3px;padding:5px 0;border-bottom:1px solid #ffffff16}
+.moment-row button{background:transparent;color:inherit;border:0;border-radius:5px;font:inherit;font-size:12px;min-height:28px;padding:5px 8px;cursor:pointer}
+.moment-row button:hover:enabled{background:#ffffff18}
+.moment-row button:disabled{opacity:.6;cursor:default}
+.moment-jump{text-align:left;overflow-wrap:anywhere}
+.moment-action{white-space:nowrap}
 .modal .desc{font-size:12.5px;color:rgba(255,255,255,0.5);margin-bottom:20px;line-height:1.6}
 .dual-login-modal,.dual-user-modal{width:min(470px,92vw);max-width:min(470px,92vw)}
 .login-intro{margin:-6px 0 16px;padding:14px 15px;border-radius:14px;border:1px solid rgba(255,255,255,.075);background:linear-gradient(135deg,rgba(255,83,103,.09),rgba(244,210,138,.055),rgba(255,255,255,.025));text-align:left}
@@ -1652,8 +1686,11 @@ body.desktop-shell.diy-mode #bottom-bar.stage-mode{left:0;right:0;margin-inline:
 .pl-section-label{margin:14px 2px 7px;font-size:10px;font-weight:800;letter-spacing:.18em;text-transform:uppercase;color:rgba(0,245,212,.50)}
 .local-playlist-empty-hint{margin:0 1px 8px;padding:10px 11px;border-radius:10px;border:1px dashed rgba(255,255,255,.08);color:rgba(255,255,255,.34);font-size:10.5px;line-height:1.5;text-align:center}
 .local-playlist-view-head{display:flex;align-items:flex-start;gap:10px;margin:8px 0 12px;padding:11px;border-radius:13px;border:1px solid rgba(var(--fc-accent-rgb),.16);background:rgba(var(--fc-accent-rgb),.045)}
+.playlist-toolbar-buttons{display:flex;align-items:center;gap:6px}
+#playlist-transfer-import{display:grid;place-items:center;width:28px;height:26px;padding:0}
 .local-playlist-view-actions{display:flex;align-items:center;justify-content:flex-end;gap:5px;flex-wrap:wrap;max-width:190px}
-.local-playlist-view-actions .fx-mini-btn{height:26px;padding:0 9px;font-size:10.5px}
+.local-playlist-view-actions .fx-mini-btn{flex:0 0 auto;height:26px;padding:0 9px;font-size:10.5px;white-space:nowrap}
+.local-playlist-view-actions [data-selected-playlist-export]{display:grid;place-items:center;width:28px;padding:0}
 .local-playlist-view-actions .fx-mini-btn.danger{color:rgba(255,154,169,.78)!important;border-color:rgba(255,122,144,.18)!important}
 .local-playlist-view-actions .fx-mini-btn.danger:hover{color:#fff!important;background:rgba(255,122,144,.10)!important;border-color:rgba(255,122,144,.32)!important}
 .pl-inline-detail{position:relative;margin:-1px 0 14px;padding:0 0 12px;scroll-margin-top:16px}

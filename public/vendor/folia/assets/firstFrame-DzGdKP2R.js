@@ -1,1 +1,0 @@
-import{u as e}from"./main-Bimt62x5.js";import{a as t}from"./lucide-runtime-CuZotuPL.js";var n=e(t(),1),r=(0,n.createContext)(null),i=()=>{let e=(0,n.useContext)(r);return(0,n.useLayoutEffect)(()=>{e?.claim()},[e]),(0,n.useCallback)(()=>e?.drawn(),[e])};(0,n.createContext)(!1);export{i as t};

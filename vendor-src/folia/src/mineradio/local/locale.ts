@@ -5,9 +5,10 @@ import { LOCAL_VIDEO_EXPORT_RESOURCES } from './localVideoExportLocale';
 // Local-player copy is kept separate from Folia's complete application navigation.
 export const LOCAL_UI_RESOURCES = {
     'zh-CN': {
+        importM3u: '导入 M3U 歌单', exportM3u: '导出 M3U8 歌单',
         ...LOCAL_VIDEO_EXPORT_RESOURCES['zh-CN'],
         ...LOCAL_TOOLS_RESOURCES['zh-CN'],
-        playbackSettings: '播放设置', playbackSpeed: '播放速度', preservePitch: '保持音高，立即生效。',
+        playbackSettings: '播放设置', playbackSpeed: '播放速度', preservePitch: '保持音高，立即生效。', trackMoments: '歌曲时刻',
         sleepTimer: '睡眠定时', timerOff: '关闭', timerTrack: '播完本曲', timerMinutes: '{{count}} 分钟',
         timerRemaining: '约剩 {{count}} 分钟，到点淡出暂停。', timerFading: '正在淡出暂停…', timerHint: '到点淡出暂停，不改变播放队列。',
         replayGain: '音量均衡 · ReplayGain', replayGainEnabled: '启用音量均衡', replayGainTrack: '整轨', replayGainAlbum: '整专辑',
@@ -49,9 +50,10 @@ export const LOCAL_UI_RESOURCES = {
         connected: 'Folia · 本地播放', connecting: '正在连接本地播放器…', retry: '重新连接',
     },
     en: {
+        importM3u: 'Import M3U playlist', exportM3u: 'Export M3U8 playlist',
         ...LOCAL_VIDEO_EXPORT_RESOURCES.en,
         ...LOCAL_TOOLS_RESOURCES.en,
-        playbackSettings: 'Playback settings', playbackSpeed: 'Playback speed', preservePitch: 'Preserves pitch and takes effect immediately.',
+        playbackSettings: 'Playback settings', playbackSpeed: 'Playback speed', preservePitch: 'Preserves pitch and takes effect immediately.', trackMoments: 'Song moments',
         sleepTimer: 'Sleep timer', timerOff: 'Off', timerTrack: 'End of track', timerMinutes: '{{count}} min',
         timerRemaining: 'About {{count}} min left, then fade out and pause.', timerFading: 'Fading out…', timerHint: 'Fades out and pauses without changing the queue.',
         replayGain: 'Volume normalization · ReplayGain', replayGainEnabled: 'Enable ReplayGain', replayGainTrack: 'Track', replayGainAlbum: 'Album',

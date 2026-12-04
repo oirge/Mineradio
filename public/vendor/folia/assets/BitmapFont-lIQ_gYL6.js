@@ -1,1 +1,0 @@
-export{BitmapFont}from"./lib-BNnN6Fo-.js";
