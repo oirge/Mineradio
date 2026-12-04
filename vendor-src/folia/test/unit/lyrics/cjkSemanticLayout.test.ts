@@ -89,6 +89,22 @@ describe('buildCjkSemanticLayoutUnits', () => {
         }
     });
 
+    it.each([
+        { tokens: ['世', '界', '尽', '头的风', '之', '间'], split: ['世界', '尽头', '的', '风', '之间'], result: ['世界', '尽头的风', '之间'] },
+        { tokens: ['海風が', '吹', 'く', '。', ' ', '明', '日'], split: ['海風', 'が吹く', '。', ' ', '明日'], result: ['海風が吹く。 ', '明日'] },
+    ])('preserves timing through a crossing boundary in $tokens', ({ tokens, split, result }) => {
+        const words = createTokenWords(tokens);
+        const units = buildCjkSemanticLayoutUnits({ fullText: tokens.join(''), words, wordSegments: split });
+
+        expect(units.map(unit => unit.text)).toEqual(result);
+        expect(units.flatMap(unit => unit.words)).toEqual(words);
+        expect(buildDisplayWordsFromLayoutUnits(units)).toEqual(words);
+        for (const unit of units) {
+            expect(unit.startTime).toBe(unit.words[0].startTime);
+            expect(unit.endTime).toBe(unit.words[unit.words.length - 1].endTime);
+        }
+    });
+
     it('falls back when fullText cannot be aligned to words', () => {
         const words = createCharacterWords('世界');
         const units = buildCjkSemanticLayoutUnits({ fullText: '世界啊', words });

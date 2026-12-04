@@ -266,6 +266,7 @@ const DESKTOP_UI_STATE_KEYS = new Set([
   'mineradio-song-resume-v1',
   'mineradio-special-liked-playlist-v1',
   'mineradio-local-playlists-v1',
+  'mineradio-track-moments-v1',
   'mineradio-local-playback-source-v1',
   'mineradio-user-fx-archives-v1',
   'mineradio-hotkey-settings-v1',
@@ -4856,6 +4857,54 @@ ipcMain.handle('mineradio-import-backup-file', trustedMainFrameHandler(async (ev
   } catch (e) {
     return { ok: false, error: e.message || 'BACKUP_IMPORT_FAILED' };
   }
+}));
+
+ipcMain.handle('mineradio-import-m3u-file', trustedMainFrameHandler(async (event) => {
+  try {
+    const result = await dialog.showOpenDialog(getSenderWindow(event), {
+      title: desktopUiText('导入 M3U 歌单'),
+      properties: ['openFile'],
+      filters: [{ name: 'M3U / M3U8', extensions: ['m3u', 'm3u8'] }],
+    });
+    if (result.canceled || !result.filePaths?.[0]) return { canceled: true };
+    const filePath = result.filePaths[0];
+    const { maxBytes } = require('../public/playlist-m3u');
+    const file = await fs.promises.open(filePath, 'r');
+    try {
+      const stat = await file.stat();
+      if (!stat.isFile()) return { error: 'read' };
+      if (stat.size > maxBytes) return { error: 'size' };
+      const buffer = Buffer.alloc(stat.size + 1);
+      let length = 0;
+      while (length < buffer.length) {
+        const { bytesRead } = await file.read(buffer, length, buffer.length - length);
+        if (!bytesRead) break;
+        length += bytesRead;
+      }
+      if (length > stat.size) return { error: length > maxBytes ? 'size' : 'read' };
+      return { filePath, fileName: path.basename(filePath), text: new TextDecoder('utf-8', { fatal: true }).decode(buffer.subarray(0, length)) };
+    } finally {
+      await file.close();
+    }
+  } catch (_) { return { error: 'read' }; }
+}));
+
+ipcMain.handle('mineradio-export-m3u-file', trustedMainFrameHandler(async (event, payload) => {
+  try {
+    if (typeof payload?.name !== 'string' || !Array.isArray(payload.entries) || payload.entries.length > 50000) return { error: 'size' };
+    const defaultName = payload.name.replace(/[\\/:*?"<>|\x00-\x1f]+/g, '-').replace(/[. ]+$/, '').slice(0, 80) || 'playlist';
+    const result = await dialog.showSaveDialog(getSenderWindow(event), {
+      title: desktopUiText('导出 M3U8 歌单'),
+      defaultPath: defaultName + '.m3u8',
+      filters: [{ name: 'M3U8', extensions: ['m3u8'] }],
+    });
+    if (result.canceled || !result.filePath) return { canceled: true };
+    const { serialize } = require('../public/playlist-m3u');
+    const { text, exported } = serialize(payload.name, payload.entries, result.filePath);
+    if (!exported) return { error: 'empty' };
+    await fs.promises.writeFile(result.filePath, text, 'utf8');
+    return { exported };
+  } catch (error) { return { error: error?.message === 'size' ? 'size' : 'write' }; }
 }));
 
 ipcMain.handle('mineradio-export-json-file', trustedMainFrameHandler(async (event, payload = {}) => {

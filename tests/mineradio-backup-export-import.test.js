@@ -341,7 +341,7 @@ test('导出结构只有 version / meta / database / config / paths 五段', asy
   const payload = plain(await mod.context.collectMineradioBackupPayload());
   assert.equal(payload.version, 2);
   assert.deepEqual(Object.keys(payload), ['version', 'meta', 'database', 'config', 'paths']);
-  assert.deepEqual(Object.keys(payload.database), ['songs', 'playlists', 'favorites', 'history', 'lyrics', 'lyricTranslations']);
+  assert.deepEqual(Object.keys(payload.database), ['songs', 'playlists', 'favorites', 'history', 'lyrics', 'lyricTranslations', 'moments']);
   assert.deepEqual(Object.keys(payload.config), ['theme', 'eq', 'player']);
   assert.deepEqual(Object.keys(payload.paths), ['musicFolders']);
   assert.deepEqual(payload.paths.musicFolders, [LIBRARY_ROOT]);
@@ -609,7 +609,8 @@ test('版本闸门：只认 version 2，杂物一律拒收', () => {
   const parsed = plain(mod.context.parseMineradioBackupText('{"version":2}'));
   assert.equal(parsed.version, 2);
   assert.deepEqual(parsed.database, {
-    songs: [], playlists: [], favorites: [], lyrics: null, lyricTranslations: null, history: { updatedAt: 0, records: [], songs: [], artists: [] },
+    songs: [], playlists: [], favorites: [], lyrics: null, lyricTranslations: null, moments: null,
+    history: { updatedAt: 0, records: [], songs: [], artists: [] },
   });
   assert.deepEqual(parsed.config, { theme: {}, eq: {}, player: {} });
   assert.deepEqual(parsed.paths, { musicFolders: [] });

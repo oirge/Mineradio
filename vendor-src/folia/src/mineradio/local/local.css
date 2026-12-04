@@ -74,7 +74,7 @@ html.local-player-transparent,html.local-player-transparent body,html.local-play
 .local-tabs button.is-active{color:var(--local-text);background:var(--local-hover)}
 .local-library-toolbar{padding:14px 18px;display:flex;flex-direction:column;gap:12px;flex-shrink:0;border-bottom:1px solid var(--local-line)}
 .local-collection-row{display:flex;align-items:center;gap:8px}
-.local-collection-row select{font-size:12px}
+.local-collection-row select{flex:1 1 0;min-width:0;font-size:12px}
 .local-search{display:flex;align-items:center;gap:10px;border:1px solid var(--local-line);border-radius:12px;padding:9px 12px;color:var(--local-muted)}
 .local-search input{border:0;outline:0;background:transparent;width:100%;min-width:0;font-size:11px}
 .local-search input::placeholder{color:var(--local-muted)}

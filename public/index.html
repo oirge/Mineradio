@@ -909,8 +909,9 @@ if (document.documentElement.classList.contains('folia-mode-preload')) {
   <div id="pl-pane" style="display:none">
     <div class="queue-toolbar">
       <div id="pl-pane-chip" class="queue-chip">本地音乐与独立歌单</div>
-      <div style="display:flex;gap:6px">
+      <div class="playlist-toolbar-buttons">
         <button id="pl-pane-create-btn" class="fx-mini-btn ghost" onclick="openCreateLocalPlaylistModal()" style="height:26px;padding:0 10px;font-size:11px">新建</button>
+        <button id="playlist-transfer-import" type="button" class="fx-mini-btn ghost" onclick="MineradioPlaylistExchange.importFile()" title="导入 M3U 歌单" aria-label="导入 M3U 歌单"><svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M5 15v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4"/></svg></button>
         <button class="fx-mini-btn ghost" onclick="openLocalFolderImport()" style="height:26px;padding:0 10px;font-size:11px">导入</button>
       </div>
     </div>
@@ -1027,7 +1028,10 @@ if (document.documentElement.classList.contains('folia-mode-preload')) {
     </div>
     <div id="mini-queue-list" class="mini-queue-list" data-i18n-skip></div>
   </div>
-  <div id="progress-bar"><div id="progress-fill"></div><div id="progress-thumb" aria-hidden="true"></div></div>
+  <div id="progress-bar">
+    <div id="progress-fill"></div><div id="moment-markers"></div><div id="progress-thumb" aria-hidden="true"></div>
+    <button id="moments-btn" type="button" onclick="openMomentsModal()" title="歌曲时刻" aria-label="歌曲时刻" disabled><svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16l-6-4-6 4Z"/><path d="M9 9h6m-6 4h4"/></svg></button>
+  </div>
   <div id="controls">
     <div class="control-cluster actions">
       <div class="control-track">
@@ -1408,6 +1412,35 @@ if (document.documentElement.classList.contains('folia-mode-preload')) {
 
 </div>
 
+<dialog id="moments-modal" class="modal moments-modal" aria-labelledby="moments-title">
+  <h2 id="moments-title">歌曲时刻</h2>
+  <div id="moments-current" class="moments-current" data-i18n-skip></div>
+  <form class="moments-add-row" onsubmit="event.preventDefault();saveCurrentMoment()">
+    <span id="moments-time" class="moments-time" data-i18n-skip>0:00</span>
+    <input id="moments-note-input" type="text" maxlength="240" aria-label="时刻说明" placeholder="写下这个时刻" autocomplete="off" autofocus>
+    <button id="moments-save" class="modal-btn primary" type="submit" data-i18n-skip>记下</button>
+  </form>
+  <div id="moments-list" class="moments-list" data-i18n-skip></div>
+  <div id="moments-status" role="status" data-i18n-skip></div>
+  <div class="btn-row"><button id="moments-close" class="modal-btn" type="button" onclick="document.getElementById('moments-modal').close()" data-i18n-skip>关闭</button></div>
+</dialog>
+
+<dialog id="playlist-transfer-dialog" class="modal" aria-labelledby="playlist-transfer-title" data-i18n-skip>
+  <h2 id="playlist-transfer-title">导入 M3U 歌单</h2>
+  <p id="playlist-transfer-status" role="status"></p>
+  <div id="playlist-transfer-report"></div>
+  <form id="playlist-transfer-form">
+    <label id="playlist-transfer-name-field" hidden>
+      <span data-playlist-transfer-label>歌单名称</span>
+      <input id="playlist-transfer-name" type="text" maxlength="40" required autocomplete="off" autofocus>
+    </label>
+    <div class="btn-row">
+      <button id="playlist-transfer-close" class="modal-btn" type="button">关闭</button>
+      <button id="playlist-transfer-confirm" class="modal-btn primary" type="submit" hidden>创建歌单</button>
+    </div>
+  </form>
+</dialog>
+
 <div id="listen-report-modal" class="modal-mask" aria-hidden="true">
   <section class="modal listen-report-dialog" role="dialog" aria-modal="true" aria-labelledby="listen-report-title">
     <div class="lr-head">
@@ -1468,6 +1501,9 @@ if (document.documentElement.classList.contains('folia-mode-preload')) {
 <script src="cover-thumbnail.js"></script>
 <script src="windowed-list.js"></script>
 <script src="app.js"></script>
+<script src="song-moments.js"></script>
+<script src="playlist-m3u.js"></script>
+<script src="playlist-exchange.js"></script>
 <script src="settings-glass.js" defer></script>
 <script src="silence-skipper.js"></script>
 <script src="local-insights.js"></script>

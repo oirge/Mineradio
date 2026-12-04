@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react';
-import { ChevronLeft, ChevronRight, FileAudio, FolderPlus, Heart, Info, Music2, Plus, Search, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, FileAudio, FileDown, FileUp, FolderPlus, Heart, Info, Music2, Plus, Search, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { HostState, HostTrack } from '../client';
 import { formatTime } from './formatTime';
@@ -28,7 +28,13 @@ export default function LibraryPanel({ state, command, queue, onTab, onClose }: 
         <div className="local-library-toolbar">
             {!queue && <div className="local-collection-row"><select aria-label={t('collection')} data-testid="local-collection" value={catalog.collection} onChange={(event) => { catalog.chooseCollection(event.target.value); setDetails(null); }}>
                 {catalog.playlists.map((list) => <option value={list.id} key={list.id}>{playlistLabel(list.id, list.name)} · {list.count}</option>)}
-            </select><button aria-label={t('createPlaylist')} title={t('createPlaylist')} onClick={() => setCreating(!creating)}><Plus size={19} /></button></div>}
+            </select>
+                <button type="button" aria-label={t('importM3u')} title={t('importM3u')} data-testid="local-import-m3u"
+                    onClick={() => { void command('importM3u').catch(() => {}); }}><FileUp size={17} /></button>
+                {catalog.collection !== 'library' && <button type="button" aria-label={t('exportM3u')} title={t('exportM3u')} data-testid="local-export-m3u"
+                    onClick={() => { void command('exportM3u', { id: catalog.collection }).catch(() => {}); }}><FileDown size={17} /></button>}
+                <button aria-label={t('createPlaylist')} title={t('createPlaylist')} onClick={() => setCreating(!creating)}><Plus size={19} /></button>
+            </div>}
             {creating && <form className="local-create-playlist" onSubmit={(event) => {
                 event.preventDefault();
                 void command('createPlaylist', { name }).then((result) => { catalog.refresh(); catalog.chooseCollection(result.id); setName(''); setCreating(false); }).catch(() => {});

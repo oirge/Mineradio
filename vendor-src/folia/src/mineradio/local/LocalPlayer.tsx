@@ -8,6 +8,7 @@ import { syncLocalLanguage } from '../local-i18n';
 import { useVisualSceneSettings } from './useVisualSettings';
 import { usePlaylistVisualPreset } from './usePlaylistVisualPreset';
 import PlayerControls from './PlayerControls';
+import { LocalTrackMoments } from './LocalTrackMoments';
 import LocalVisualStage, { type InitialLocalStage } from './LocalVisualStage';
 import LocalErrorBoundary from './LocalErrorBoundary';
 import LocalStatusToast from './LocalStatusToast';
@@ -93,7 +94,8 @@ export default function LocalPlayer({ initialStage }: { initialStage?: InitialLo
         return () => window.removeEventListener('keydown', onKey);
     }, [player.command]);
     usePlaylistVisualPreset(track?.id, player.state?.playbackPlaylistId);
-    return <LocalActionsContext.Provider value={tools.context}><main ref={playerRoot} className={`local-player ${focus ? 'local-player-focus' : ''} ${!isLyrics ? 'local-player-wall' : ''}`} style={style} data-testid="local-player" data-active={player.active} data-view={visuals.view}>
+    return <LocalTrackMoments active={player.active} state={player.state} command={player.command}>
+        <LocalActionsContext.Provider value={tools.context}><main ref={playerRoot} className={`local-player ${focus ? 'local-player-focus' : ''} ${!isLyrics ? 'local-player-wall' : ''}`} style={style} data-testid="local-player" data-active={player.active} data-view={visuals.view}>
         <LocalErrorBoundary surface={`${visuals.view}:${visuals.mode}`} captureRuntime>
             <PlayerSubtitleBottomContext.Provider value={isLyrics ? subtitleBottom : null}>
                 <LyricRenderQualityPinContext.Provider value={probeQuality}>
@@ -128,5 +130,6 @@ export default function LocalPlayer({ initialStage }: { initialStage?: InitialLo
         </Suspense>
         <LocalStatusToast />
         {player.error && <div className="local-error" role="alert" data-testid="local-error"><span>{player.error}</span><button aria-label={t('close')} onClick={player.clearError}><X size={16} /></button></div>}
-    </main></LocalActionsContext.Provider>;
+        </main></LocalActionsContext.Provider>
+    </LocalTrackMoments>;
 }

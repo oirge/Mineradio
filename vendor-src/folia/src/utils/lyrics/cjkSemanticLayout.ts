@@ -138,7 +138,8 @@ const hasInlineContraction = (unit: LyricLayoutUnit) => (
 const stripWhitespace = (text: string) => text.replace(/\s+/g, '');
 
 // Maps Intl.Segmenter output back onto parser words.
-// If any segment cannot be aligned exactly, callers fall back to one-word units instead of guessing.
+// A boundary inside a timed word joins the two partitions up to their next shared boundary.
+// Only different source text warrants falling back for the entire line.
 //
 // Alignment compares text with whitespace removed. Word-by-word sources keep a line's spaces inside
 // their timed words (YRC/QRC glue them onto the syllable before: 更 | 迭␣␣ | 都) or time them as
@@ -146,40 +147,41 @@ const stripWhitespace = (text: string) => text.replace(/\s+/g, '');
 // matching made one such space throw the whole line back to one-word units, which scattered every
 // CJK word across rows (#990). A whitespace-only word stays with the unit before it.
 const mapSegmentsToWords = (segments: WordSegment[], words: Word[]): LyricLayoutUnit[] | null => {
+    const keyedSegments = segments
+        .map(segment => ({ isWordLike: segment.isWordLike, key: stripWhitespace(segment.segment) }))
+        .filter(segment => segment.key);
+    const wordKeys = words.map(word => stripWhitespace(word.text));
+    if (keyedSegments.map(segment => segment.key).join('') !== wordKeys.join('')) return null;
+
     const units: LyricLayoutUnit[] = [];
     let wordIndex = 0;
+    let segmentIndex = 0;
 
     const absorbWhitespaceWords = () => {
         const previous = units[units.length - 1];
         // Leading whitespace words have no unit before them; the first segment collects them.
-        while (previous && wordIndex < words.length && !stripWhitespace(words[wordIndex].text)) {
+        while (previous && wordIndex < words.length && !wordKeys[wordIndex]) {
             appendWordsToUnit(previous, words[wordIndex].text, [words[wordIndex]]);
             wordIndex += 1;
         }
     };
 
-    for (const segment of segments) {
-        const segmentKey = stripWhitespace(segment.segment);
-        if (!segmentKey) {
-            continue;
-        }
-
+    while (segmentIndex < keyedSegments.length) {
         absorbWhitespaceWords();
         const startWordIndex = wordIndex;
-        let collectedKey = '';
+        let segmentLength = 0;
+        let wordLength = 0;
+        let isWordLike = false;
 
-        while (wordIndex < words.length && collectedKey.length < segmentKey.length) {
-            collectedKey += stripWhitespace(words[wordIndex].text);
-            wordIndex += 1;
-
-            if (!segmentKey.startsWith(collectedKey)) {
-                return null;
+        // A parser word crossing a segment end pulls the following segment into this unit.
+        do {
+            const segment = keyedSegments[segmentIndex++];
+            segmentLength += segment.key.length;
+            isWordLike ||= Boolean(segment.isWordLike);
+            while (wordIndex < words.length && wordLength < segmentLength) {
+                wordLength += wordKeys[wordIndex++].length;
             }
-        }
-
-        if (collectedKey !== segmentKey) {
-            return null;
-        }
+        } while (wordLength !== segmentLength && segmentIndex < keyedSegments.length);
 
         const segmentWords = words.slice(startWordIndex, wordIndex);
         const firstWord = segmentWords[0];
@@ -190,7 +192,7 @@ const mapSegmentsToWords = (segments: WordSegment[], words: Word[]): LyricLayout
 
         // The unit's text is its words' text, spaces included, so it always joins back to them.
         const segmentText = segmentWords.map(word => word.text).join('');
-        if (!segment.isWordLike && units.length > 0) {
+        if (!isWordLike && units.length > 0) {
             appendWordsToUnit(units[units.length - 1], segmentText, segmentWords);
             continue;
         }
@@ -201,7 +203,7 @@ const mapSegmentsToWords = (segments: WordSegment[], words: Word[]): LyricLayout
             words: segmentWords,
             startTime: firstWord.startTime,
             endTime: lastWord.endTime,
-            isSemantic: Boolean(segment.isWordLike && hasCjkText(segmentText) && glyphWordCount > 1),
+            isSemantic: isWordLike && hasCjkText(segmentText) && glyphWordCount > 1,
         });
     }
 

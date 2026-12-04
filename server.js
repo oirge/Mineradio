@@ -107,10 +107,11 @@ const UPDATE_VERIFY_CHUNK_BYTES = 1024 * 1024;
 const PATCH_ALLOWED_ROOTS = new Set(['public', 'desktop', 'build']);
 const PATCH_ALLOWED_FILES = new Set(['server.js', 'package.json', 'package-lock.json']);
 const UPDATE_FALLBACK_NOTES = [
-  '加快 Windows 打开主窗口和首页的速度，按需恢复已保存的设置。',
-  '加快已索引本地曲库的恢复，尤其是分布在多个文件夹的大曲库。',
-  '减少记住 Folia 时的重复界面初始化，更快进入歌词页。',
-  'DIY 设置面板在首次展开时准备液态玻璃效果，减少启动时的绘制开销。',
+  '单张歌单支持 M3U、M3U8 导入与 M3U8 导出。导入保留曲目顺序，并列出缺失或有多个匹配的条目。',
+  '新增歌曲「时刻」。在进度条记录片段和笔记，点击标记即可跳回。Mineradio 与 Folia 共用时刻，整机备份可以迁移。',
+  '3D 舞台按当前镜头分别调整长原文和长译文，减少窄窗口或偏移镜头下的歌词裁切。',
+  '修复 Folia 分词与逐字时间戳冲突时的排版。只合并冲突的一段，其余词组保留原来的高亮时间。',
+  'Folia 电台卡揭晓时先显示曲名，再翻面并让封面对焦。开启减弱动效时直接显示。',
 ];
 const updateDownloadJobs = new Map();
 const installerReusePromises = new Map();
