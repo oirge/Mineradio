@@ -6,11 +6,11 @@ const timers = require('node:timers/promises');
 const { parseLines, normalizeLine } = require('../public/lyric-translation-result');
 
 const TRANSLATION_RESPONSE_MAX_BYTES = 400000;
-const TRANSLATION_TIMEOUT_MS = 45000;
+const TRANSLATION_TIMEOUT_MS = 90000;
 const MODEL_FALLBACK_DELAY_MS = 8000;
 const CACHED_MODEL_FALLBACK_DELAY_MS = 20000;
-const DISCOVERY_FALLBACK_INTERVAL_MS = 4000;
-const DISCOVERED_MODEL_TIMEOUT_MS = 25000;
+const DISCOVERY_FALLBACK_DELAY_MS = 4000;
+const MODEL_ATTEMPT_TIMEOUT_MS = 60000;
 const MAX_REMEMBERED_SOURCES = 16;
 const RECENT_ATTEMPTS_TTL_MS = 120000;
 const MAX_RECENT_ATTEMPTS = 64;
@@ -149,7 +149,7 @@ async function requestTranslation(configuration, messages, options = {}) {
     configuration.model, preferredModel, configuration.revision, !!configuration.builtin])).digest('hex');
   const cached = workingModels.get(cacheKey);
   const cachedModel = cached?.expires > Date.now() ? cached.model : null;
-  const preferred = [...new Set([cachedModel, preferredModel, configuration.model].filter(Boolean))];
+  const preferred = [...new Set([preferredModel, cachedModel, configuration.model].filter(Boolean))];
   const startingModels = new Set(preferred);
   const recent = recentModelAttempts.get(cacheKey);
   const previousAttempts = recent?.expires > Date.now() ? recent.models : [];
@@ -206,17 +206,21 @@ async function requestTranslation(configuration, messages, options = {}) {
   async function tryModels() {
     while (!controller.signal.aborted && backoffUntil <= Date.now()) {
       let model = preferred.shift();
-      let modelTimeoutMs = timeoutMs;
+      let moreModels = preferred.length > 0;
       if (!model) {
         const models = await (discovery ||= findModels());
         if (controller.signal.aborted || backoffUntil > Date.now()) break;
         model = models.shift();
         if (!model) break;
-        if (models.length) modelTimeoutMs = Math.min(timeoutMs, DISCOVERED_MODEL_TIMEOUT_MS);
+        moreModels = models.length > 0;
       }
       attempted.add(model);
       const candidate = { ...configuration, model };
-      const attempt = { ...options, signal: controller.signal, timeoutMs: modelTimeoutMs };
+      const attempt = {
+        ...options,
+        signal: controller.signal,
+        timeoutMs: model === preferredModel || moreModels ? Math.min(timeoutMs, MODEL_ATTEMPT_TIMEOUT_MS) : timeoutMs,
+      };
       try {
         let result;
         try {
@@ -244,22 +248,23 @@ async function requestTranslation(configuration, messages, options = {}) {
   }
 
   try {
-    const recentlyWorking = cachedModel && !attemptOrder.has(cachedModel);
-    const firstFallbackDelay = preferred.length ? MODEL_FALLBACK_DELAY_MS : DISCOVERY_FALLBACK_INTERVAL_MS;
-    const fallbackDelays = recentlyWorking ? [CACHED_MODEL_FALLBACK_DELAY_MS]
-      : [firstFallbackDelay, DISCOVERY_FALLBACK_INTERVAL_MS, DISCOVERY_FALLBACK_INTERVAL_MS];
-    // Try slow sources gradually and stop launching candidates as soon as a reply is usable.
-    let selection = tryModels();
-    for (const delay of fallbackDelays) {
-      if (await Promise.race([selection, timers.setTimeout(delay, null, { signal: controller.signal })])) break;
-      selection = Promise.any([selection, tryModels()]);
+    let selection;
+    if (preferredModel) {
+      // Give the bundled preference its own attempt before trying another model.
+      selection = await tryModels();
+    } else {
+      const recentlyWorking = cachedModel && !attemptOrder.has(cachedModel);
+      const initialDelay = preferred.length ? MODEL_FALLBACK_DELAY_MS : DISCOVERY_FALLBACK_DELAY_MS;
+      const fallbackDelay = recentlyWorking ? CACHED_MODEL_FALLBACK_DELAY_MS : initialDelay;
+      // Each attempt loop is serial. A slow primary can start one additional loop.
+      const primary = tryModels();
+      const earlyReply = await Promise.race([primary, timers.setTimeout(fallbackDelay, null, { signal: controller.signal })]);
+      selection = earlyReply || await Promise.any([primary, tryModels()]);
     }
-    const { model, result } = await selection;
+    const { model, result } = selection;
     if (controller.signal.aborted) throw selectionError();
     if (model) {
-      const reusingFallback = preferredModel && model !== preferredModel && model === cachedModel;
-      const expires = reusingFallback ? cached.expires : Date.now() + 10 * 60 * 1000;
-      rememberForSource(workingModels, cacheKey, { model, expires });
+      rememberForSource(workingModels, cacheKey, { model, expires: Date.now() + 10 * 60 * 1000 });
     }
     recentModelAttempts.delete(cacheKey);
     return result;

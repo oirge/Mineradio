@@ -114,23 +114,50 @@ test('an unavailable configured model falls back and retries models that reject 
   assert.deepEqual(bodies.map(body => body.model), ['test-model', 'reasoning-model', 'reasoning-model']);
   assert.equal('temperature' in bodies[2], false);
 });
-test('bundled translation tries its private preference first and rechecks it after using a cached fallback', async t => {
-  t.mock.timers.enable({ apis: ['Date'] });
+test('bundled translation tries its private preference before a cached fallback on each batch', async () => {
   const config = { ...configuration, builtin: true, preferredModel: 'new-preferred-model', revision: 115 };
   const calls = [];
+  let preferredAvailable = false;
   const fetch = async (_url, options) => {
     assert.equal(options.method, 'POST');
     const { model } = JSON.parse(options.body);
     calls.push(model);
-    return model === config.preferredModel ? Response.json({ error: 'Model unavailable' }, { status: 503 }) : response();
+    return model === config.preferredModel && !preferredAvailable
+      ? Response.json({ error: 'Model unavailable' }, { status: 503 }) : response();
   };
   await requestTranslation(config, messages, { fetch });
-  t.mock.timers.tick(9 * 60 * 1000);
   await requestTranslation(config, messages, { fetch });
-  t.mock.timers.tick(61 * 1000);
+  preferredAvailable = true;
   await requestTranslation(config, messages, { fetch });
   await requestTranslation({ ...config, builtin: false }, messages, { fetch });
-  assert.deepEqual(calls, [config.preferredModel, config.model, config.model, config.preferredModel, config.model, config.model]);
+  assert.deepEqual(calls, [config.preferredModel, config.model, config.preferredModel, config.model, config.preferredModel, config.model]);
+});
+test('a stalled bundled preference must time out before another model is tried', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const config = { ...configuration, builtin: true, preferredModel: configuration.model, revision: 116 };
+  const calls = [];
+  const controller = new AbortController();
+  const pending = requestTranslation(config, messages, { signal: controller.signal, fetch: async (_url, options) => {
+    if (options.method === 'GET') {
+      calls.push('discovery');
+      return Response.json({ data: [{ id: 'available-model' }] });
+    }
+    const { model } = JSON.parse(options.body);
+    calls.push(model);
+    if (model !== config.preferredModel) return response();
+    return new Promise((_, reject) => options.signal.addEventListener('abort', () => reject(options.signal.reason), { once: true }));
+  } });
+  try {
+    t.mock.timers.tick(59999);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(calls, [config.preferredModel]);
+    t.mock.timers.tick(1);
+    assert.equal((await pending).data.choices[0].message.content, '1. 测试译文');
+    assert.deepEqual(calls, [config.preferredModel, 'discovery', 'available-model']);
+  } finally {
+    controller.abort();
+    await pending.catch(() => {});
+  }
 });
 test('empty replies are skipped and model caches are isolated by credentials and revision', async () => {
   for (const apiKey of ['isolated-key-one', 'isolated-key-two']) {
@@ -173,9 +200,9 @@ test('a slow advertised model can still win after another candidate starts', asy
     },
   });
   const first = await firstStarted.promise;
-  t.mock.timers.tick(8000);
+  t.mock.timers.tick(4000);
   const secondSignal = await secondStarted.promise;
-  t.mock.timers.tick(9000);
+  t.mock.timers.tick(51000);
   assert.equal(first.signal.aborted, false);
   first.resolve(response('1. 等到译文'));
   assert.equal((await pending).data.choices[0].message.content, '1. 等到译文');
@@ -205,10 +232,10 @@ test('a stalled configured model yields to an available model and later requests
   await requestTranslation(config, messages, { fetch });
   assert.deepEqual(calls, [config.model, 'catalog', 'another-model', 'another-model']);
 });
-test('cold automatic discovery starts a later candidate while earlier models are still slow', async t => {
+test('cold automatic discovery waits for one of two active candidates to finish before starting another', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const config = { ...configuration, model: '', revision: 112 };
-  const modelIds = ['first', 'second', 'third', 'available', 'unused'];
+  const modelIds = ['first', 'second', 'available', 'unused'];
   const firstStarted = Promise.withResolvers();
   const models = [];
   const controller = new AbortController();
@@ -226,8 +253,10 @@ test('cold automatic discovery starts a later candidate while earlier models are
       t.mock.timers.tick(4000);
       await new Promise(resolve => setImmediate(resolve));
     }
-    assert.deepEqual(models, modelIds.slice(0, 4));
+    assert.deepEqual(models, modelIds.slice(0, 2));
+    t.mock.timers.tick(48000);
     assert.equal((await pending).data.choices[0].message.content, '1. 测试译文');
+    assert.deepEqual(models, modelIds.slice(0, 3));
   } finally {
     controller.abort();
     await pending.catch(() => {});
