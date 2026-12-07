@@ -1434,6 +1434,10 @@ if (document.documentElement.classList.contains('folia-mode-preload')) {
       <span data-playlist-transfer-label>歌单名称</span>
       <input id="playlist-transfer-name" type="text" maxlength="40" required autocomplete="off" autofocus>
     </label>
+    <label id="playlist-transfer-folder-field" hidden>
+      <span data-playlist-transfer-folder-label>重新匹配的音乐目录</span>
+      <select id="playlist-transfer-folder"></select>
+    </label>
     <div class="btn-row">
       <button id="playlist-transfer-close" class="modal-btn" type="button">关闭</button>
       <button id="playlist-transfer-confirm" class="modal-btn primary" type="submit" hidden>创建歌单</button>

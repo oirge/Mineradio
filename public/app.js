@@ -2146,7 +2146,7 @@ var smoothWheelScrollBound = false;
 var coverProcessToken = 0, aiDepthPipeline = null, aiDepthReady = false, aiDepthBusy = false, aiDepthFailUntil = 0;
 var coverDepthCache = Object.create(null), coverDepthCacheKeys = [], coverDepthCacheKeysHead = 0;
 var aiDepthLastRunAt = 0, aiDepthMinGapMs = 18000;
-var APP_VERSION = '2.9.0';
+var APP_VERSION = '2.9.1';
 var updatePreviewState = {
   visible: true,
   open: false,
@@ -11601,7 +11601,7 @@ var LYRIC_LLM_TRANSLATE_STORE_KEY = 'mineradio-lyric-llm-translation-v1';
 var LYRIC_LLM_TRANSLATE_BATCH = 6;
 var LYRIC_LLM_TRANSLATE_LIMIT = 1200;
 var LYRIC_LLM_TRANSLATE_RETRY_DELAYS = [2000, 5000];
-var LYRIC_LLM_TRANSLATE_TIMEOUT_MS = 95000;
+var LYRIC_LLM_TRANSLATE_TIMEOUT_MS = 215000;
 var lyricLlmTranslateState = {
   token: 0, running: false, scheduled: false, cache: null, cacheDirty: false,
   total: 0, done: 0, lines: null, target: '', fallback: false,

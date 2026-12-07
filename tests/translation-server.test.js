@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { EventEmitter } = require('node:events');
+const timers = require('node:timers/promises');
 const { requestTranslation, testTranslationConfiguration, TRANSLATION_RESPONSE_MAX_BYTES } = require('../desktop/translation-client');
 const { buildMessages } = require('../public/lyric-translation-result');
 const configuration = { endpoint: 'https://translation.invalid/v1/chat/completions?api-version=test', model: 'test-model', apiKey: 'synthetic-only-secret', enabled: true, revision: 3 };
@@ -42,9 +43,15 @@ test('oversized declared response is cancelled without reading the body', async 
   assert.equal(cancelled, true);
 });
 test('upstream errors redact credentials and URLs while preserving retry information', async () => {
-  await assert.rejects(requestTranslation(configuration, messages, { fetch: async () => new Response(JSON.stringify({ error: { message: 'Failed ' + configuration.apiKey + ' ' + configuration.endpoint } }), { status: 429, headers: { 'retry-after': '5' } }) }), error => {
+  const fetch = async () => Response.json({ error: { message: 'Failed ' + configuration.apiKey + ' ' + configuration.endpoint } }, {
+    status: 429, headers: { 'retry-after': '5' },
+  });
+  await assert.rejects(requestTranslation(configuration, messages, { fetch }), error => {
     assert.equal(error.code, 'UPSTREAM_HTTP_429'); assert.ok(error.retryAfterMs > 0 && error.retryAfterMs <= 5000); assert.equal(error.retryable, true);
     assert.ok(!error.message.includes(configuration.apiKey)); assert.ok(!error.message.includes(configuration.endpoint)); return true;
+  });
+  assert.deepEqual(await testTranslationConfiguration({ ...configuration, builtin: true }, { fetch }), {
+    ok: false, code: 'UPSTREAM_HTTP_429', message: '默认翻译服务暂时限流，请稍后重试',
   });
 });
 test('upstream backoff prevents dispatching extra models even for a plain-text error', async () => {
@@ -72,6 +79,10 @@ test('a single model rate limit without a waiting period still allows another mo
 test('deadline and client disconnect abort the actual request', async () => {
   const blockedFetch = (_url, options) => new Promise((_resolve, reject) => options.signal.addEventListener('abort', () => reject(Object.assign(new Error('cancel'), { name: 'AbortError' })), { once: true }));
   await assert.rejects(requestTranslation(configuration, messages, { fetch: blockedFetch, timeoutMs: 15 }), error => error.code === 'UPSTREAM_TIMEOUT');
+  const bundled = { ...configuration, builtin: true, preferredModel: configuration.model };
+  await assert.rejects(requestTranslation(bundled, messages, { fetch: blockedFetch, timeoutMs: 15 }), {
+    code: 'UPSTREAM_TIMEOUT', message: '默认翻译服务响应超时，请稍后重试',
+  });
   const controller = new AbortController(); const work = requestTranslation(configuration, messages, { fetch: blockedFetch, signal: controller.signal });
   controller.abort(); await assert.rejects(work, error => error.code === 'UPSTREAM_TIMEOUT');
 });
@@ -132,31 +143,49 @@ test('bundled translation tries its private preference before a cached fallback 
   await requestTranslation({ ...config, builtin: false }, messages, { fetch });
   assert.deepEqual(calls, [config.preferredModel, config.model, config.preferredModel, config.model, config.preferredModel, config.model]);
 });
-test('a stalled bundled preference must time out before another model is tried', async t => {
+test('a discovered bundled fallback cut short by the batch deadline gets a full attempt on retry', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  const config = { ...configuration, builtin: true, preferredModel: configuration.model, revision: 116 };
+  const config = { ...configuration, builtin: true, preferredModel: 'stalled-preferred-model', revision: 116 };
+  const lyricLines = [{ text: 'The river flows.', target: 'Simplified Chinese' }];
   const calls = [];
+  const stalled = new Map();
   const controller = new AbortController();
-  const pending = requestTranslation(config, messages, { signal: controller.signal, fetch: async (_url, options) => {
+  const fetch = async (_url, options) => {
     if (options.method === 'GET') {
       calls.push('discovery');
       return Response.json({ data: [{ id: 'available-model' }] });
     }
     const { model } = JSON.parse(options.body);
     calls.push(model);
-    if (model !== config.preferredModel) return response();
+    if (model === 'available-model') return timers.setTimeout(55000, response(), { signal: options.signal });
+    stalled.set(model, options.signal);
     return new Promise((_, reject) => options.signal.addEventListener('abort', () => reject(options.signal.reason), { once: true }));
-  } });
+  };
+  const request = () => requestTranslation(config, buildMessages(lyricLines), { lyricLines, signal: controller.signal, fetch });
+  const first = request();
+  let retry;
   try {
-    t.mock.timers.tick(59999);
+    t.mock.timers.tick(99999);
     await new Promise(resolve => setImmediate(resolve));
     assert.deepEqual(calls, [config.preferredModel]);
     t.mock.timers.tick(1);
-    assert.equal((await pending).data.choices[0].message.content, '1. 测试译文');
-    assert.deepEqual(calls, [config.preferredModel, 'discovery', 'available-model']);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(calls, [config.preferredModel, config.model]);
+    assert.equal(stalled.get(config.preferredModel).aborted, true);
+    t.mock.timers.tick(100000);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(calls, [config.preferredModel, config.model, 'discovery', 'available-model']);
+    assert.equal(stalled.get(config.model).aborted, true);
+    t.mock.timers.tick(10000);
+    await assert.rejects(first, { code: 'UPSTREAM_TIMEOUT' });
+    retry = request();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(calls.slice(4), ['discovery', 'available-model']);
+    t.mock.timers.tick(55000);
+    assert.deepEqual((await retry).translations, ['测试译文']);
   } finally {
     controller.abort();
-    await pending.catch(() => {});
+    await Promise.allSettled([first, retry]);
   }
 });
 test('empty replies are skipped and model caches are isolated by credentials and revision', async () => {
@@ -184,29 +213,38 @@ test('model discovery shares the translation deadline and cancels stalled respon
     fetch: async () => new Response(new ReadableStream({ cancel() { cancelled = true; } })) }), { code: 'UPSTREAM_TIMEOUT' });
   assert.equal(cancelled, true);
 });
-test('a slow advertised model can still win after another candidate starts', async t => {
+test('a slow advertised model can finish after 90 seconds without a second active request', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const firstStarted = Promise.withResolvers();
-  const secondStarted = Promise.withResolvers();
+  const controller = new AbortController();
+  const calls = [];
   const pending = requestTranslation({ ...configuration, model: '', revision: 106 }, messages, {
+    signal: controller.signal,
     fetch: async (_url, options) => {
       if (options.method === 'GET') return Response.json({ data: [{ id: 'slow-but-working' }, { id: 'stalled' }] });
-      const first = JSON.parse(options.body).model === 'slow-but-working';
-      if (first) return new Promise(resolve => firstStarted.resolve({ resolve, signal: options.signal }));
-      return new Promise((_, reject) => {
+      const { model } = JSON.parse(options.body);
+      calls.push(model);
+      return new Promise((resolve, reject) => {
         options.signal.addEventListener('abort', () => reject(options.signal.reason), { once: true });
-        secondStarted.resolve(options.signal);
+        if (model === 'slow-but-working') firstStarted.resolve({ resolve, signal: options.signal });
       });
     },
   });
-  const first = await firstStarted.promise;
-  t.mock.timers.tick(4000);
-  const secondSignal = await secondStarted.promise;
-  t.mock.timers.tick(51000);
-  assert.equal(first.signal.aborted, false);
-  first.resolve(response('1. 等到译文'));
-  assert.equal((await pending).data.choices[0].message.content, '1. 等到译文');
-  assert.equal(secondSignal.aborted, true);
+  try {
+    const first = await firstStarted.promise;
+    t.mock.timers.tick(5000);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(calls, ['slow-but-working']);
+    t.mock.timers.tick(90000);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(first.signal.aborted, false);
+    assert.deepEqual(calls, ['slow-but-working']);
+    first.resolve(response('1. 等到译文'));
+    assert.equal((await pending).data.choices[0].message.content, '1. 等到译文');
+  } finally {
+    controller.abort();
+    await pending.catch(() => {});
+  }
 });
 test('a stalled configured model yields to an available model and later requests reuse it', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
@@ -215,7 +253,7 @@ test('a stalled configured model yields to an available model and later requests
   let preferredSignal;
   const fetch = async (_url, options) => {
     if (options.method === 'GET') {
-      assert.equal(preferredSignal.aborted, false);
+      assert.equal(preferredSignal.aborted, true);
       calls.push('catalog');
       return Response.json({ data: [{ id: config.model }, { id: 'another-model' }] });
     }
@@ -226,13 +264,13 @@ test('a stalled configured model yields to an available model and later requests
     return new Promise((_, reject) => options.signal.addEventListener('abort', () => reject(options.signal.reason), { once: true }));
   };
   const pending = requestTranslation(config, messages, { fetch });
-  t.mock.timers.tick(8000);
+  t.mock.timers.tick(100000);
   await pending;
   assert.equal(preferredSignal.aborted, true);
   await requestTranslation(config, messages, { fetch });
   assert.deepEqual(calls, [config.model, 'catalog', 'another-model', 'another-model']);
 });
-test('cold automatic discovery waits for one of two active candidates to finish before starting another', async t => {
+test('cold automatic discovery tries each candidate in order with only one active request', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const config = { ...configuration, model: '', revision: 112 };
   const modelIds = ['first', 'second', 'available', 'unused'];
@@ -249,12 +287,15 @@ test('cold automatic discovery waits for one of two active candidates to finish 
   } });
   try {
     await firstStarted.promise;
-    for (let i = 0; i < 3; i++) {
-      t.mock.timers.tick(4000);
-      await new Promise(resolve => setImmediate(resolve));
-    }
+    t.mock.timers.tick(99999);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(models, modelIds.slice(0, 1));
+    t.mock.timers.tick(1);
+    await new Promise(resolve => setImmediate(resolve));
+    t.mock.timers.tick(99999);
+    await new Promise(resolve => setImmediate(resolve));
     assert.deepEqual(models, modelIds.slice(0, 2));
-    t.mock.timers.tick(48000);
+    t.mock.timers.tick(1);
     assert.equal((await pending).data.choices[0].message.content, '1. 测试译文');
     assert.deepEqual(models, modelIds.slice(0, 3));
   } finally {
@@ -262,11 +303,11 @@ test('cold automatic discovery waits for one of two active candidates to finish 
     await pending.catch(() => {});
   }
 });
-test('retrying after the translation deadline reaches untried advertised models first', async t => {
+test('retrying after the translation deadline advances past an already timed-out advertised model', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const config = { ...configuration, model: '', revision: 111 };
   const lyricLines = [{ text: 'The river flows.', target: 'Simplified Chinese' }];
-  const starts = Array.from({ length: 3 }, () => Promise.withResolvers());
+  const starts = Array.from({ length: 4 }, () => Promise.withResolvers());
   let attempts = 0;
   const fetch = async (_url, options) => {
     if (options.method === 'GET') {
@@ -277,19 +318,21 @@ test('retrying after the translation deadline reaches untried advertised models 
     if (model === 'available-model') return response('1. 河水流淌。');
     return new Promise((_, reject) => options.signal.addEventListener('abort', () => reject(options.signal.reason), { once: true }));
   };
-  const options = { fetch, lyricLines, timeoutMs: 7000 };
+  const options = { fetch, lyricLines, timeoutMs: 150000 };
   const prompt = buildMessages(lyricLines);
   const first = requestTranslation(config, prompt, options);
   assert.equal(await starts[0].promise, 'stalled-first');
-  t.mock.timers.tick(4000);
+  t.mock.timers.tick(100000);
   assert.equal(await starts[1].promise, 'stalled-second');
-  t.mock.timers.tick(3000);
+  t.mock.timers.tick(50000);
   await assert.rejects(first, { code: 'UPSTREAM_TIMEOUT' });
 
   const controller = new AbortController();
   const retry = requestTranslation(config, prompt, { ...options, signal: controller.signal });
   try {
-    assert.equal(await starts[2].promise, 'available-model');
+    assert.equal(await starts[2].promise, 'stalled-second');
+    t.mock.timers.tick(100000);
+    assert.equal(await starts[3].promise, 'available-model');
     assert.deepEqual((await retry).translations, ['河水流淌。']);
   } finally {
     controller.abort();

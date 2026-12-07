@@ -37,6 +37,15 @@
     return (path.root + path.parts.join('/')).toLowerCase();
   }
 
+  function decode(bytes, fileName) {
+    try {
+      return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    } catch (error) {
+      if (!/\.m3u$/i.test(fileName)) throw error;
+      return new TextDecoder('gb18030', { fatal: true }).decode(bytes);
+    }
+  }
+
   function parse(text) {
     if (typeof text !== 'string' || text.length > maxBytes) throw new Error('size');
     let name = '';
@@ -63,19 +72,27 @@
     else if (current !== true && current.id !== song.id) index.set(key, true);
   }
 
-  function match(paths, catalog, playlistFile) {
-    const exact = new Map(), relative = new Map(), names = new Map();
+  function match(paths, catalog, playlistFile, musicFolder) {
+    const exact = new Map(), relative = new Map(), names = new Map(), relocated = new Map();
     const base = splitPath(playlistFile);
+    const folder = splitPath(musicFolder);
+    const folderPrefix = folder?.root ? pathKey(folder).replace(/\/?$/, '/') : '';
     for (const song of catalog) {
       const full = splitPath(song.path);
       if (full?.parts.length) {
-        addCandidate(full.root ? exact : relative, pathKey(full), song);
+        const fullKey = pathKey(full);
+        addCandidate(full.root ? exact : relative, fullKey, song);
         addCandidate(names, full.parts[full.parts.length - 1].toLowerCase(), song);
+        if (folderPrefix && fullKey.startsWith(folderPrefix)) {
+          for (let i = folder.parts.length; i < full.parts.length; i++) {
+            addCandidate(relocated, full.parts.slice(i).join('/').toLowerCase(), song);
+          }
+        }
       }
       const rel = splitPath(song.relative);
       if (rel && !rel.root) addCandidate(relative, pathKey(rel), song);
     }
-    const matches = [], missing = [], ambiguous = [], unsupported = [];
+    const matches = [], missing = [], ambiguous = [], unsupported = [], relinked = [];
     let duplicates = 0;
     const seen = new Set();
     for (const raw of paths) {
@@ -94,12 +111,27 @@
         if (path.parts.length > 1) found = relative.get(pathKey(path));
         else if (!base?.root) found = names.get(pathKey(path)) || relative.get(pathKey(path));
       }
+      let remapped = false;
+      if ((!found || found === true) && relocated.size && path.parts[0] !== '..') {
+        // Prefer the longest matching suffix inside the folder the user selected.
+        for (let i = 0; i < path.parts.length; i++) {
+          const candidate = relocated.get(path.parts.slice(i).join('/').toLowerCase());
+          if (!candidate) continue;
+          found = candidate;
+          remapped = true;
+          break;
+        }
+      }
       if (found === true) ambiguous.push(raw);
       else if (!found) missing.push(raw);
       else if (seen.has(found.id)) duplicates++;
-      else { seen.add(found.id); matches.push(found); }
+      else {
+        seen.add(found.id);
+        matches.push(found);
+        if (remapped) relinked.push({ source: raw, path: found.path });
+      }
     }
-    return { matches, missing, ambiguous, unsupported, duplicates };
+    return { matches, missing, ambiguous, unsupported, duplicates, relinked };
   }
 
   function exportPath(path, destination) {
@@ -141,5 +173,5 @@
     return { text, exported };
   }
 
-  return Object.freeze({ maxBytes, parse, match, serialize });
+  return Object.freeze({ maxBytes, decode, parse, match, serialize });
 });

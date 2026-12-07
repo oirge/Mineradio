@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const { TRANSLATION_TIMEOUT_MS } = require('../desktop/translation-client');
+const { TRANSLATION_BATCH_TIMEOUT_MS } = require('../desktop/translation-client');
 const MineradioLyricTranslationResult = require('../public/lyric-translation-result');
 const root = path.join(__dirname, '..');
 const appSource = fs.readFileSync(path.join(root, 'public', 'app.js'), 'utf8');
@@ -188,7 +188,7 @@ test('client timeout is longer than the server deadline', async () => {
   const c = client({ fetch: (_, n) => n === 1 ? new Promise(() => {}) : Promise.reject(new Error('not used')) });
   await c.start();
   const deadline = c.scope.LYRIC_LLM_TRANSLATE_TIMEOUT_MS;
-  assert.ok(deadline > TRANSLATION_TIMEOUT_MS);
+  assert.ok(deadline > TRANSLATION_BATCH_TIMEOUT_MS);
   assert.ok([...c.timers.values()].some(timer => timer.ms === deadline));
 });
 

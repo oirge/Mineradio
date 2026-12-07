@@ -5,6 +5,7 @@
   const english = () => host.uiLanguage === 'en';
   const dialog = get('playlist-transfer-dialog');
   const nameInput = get('playlist-transfer-name');
+  const folderSelect = get('playlist-transfer-folder');
   const confirmButton = get('playlist-transfer-confirm');
   const closeButton = get('playlist-transfer-close');
   let pending = null;
@@ -12,8 +13,7 @@
 
   function fieldText(zh, en) { return english() ? en : zh; }
 
-  function candidateCatalog() {
-    const folders = host.mineradioBackupMusicFolders();
+  function candidateCatalog(folders = host.mineradioBackupMusicFolders()) {
     const result = [];
     for (const song of host.localLibrarySongs) {
       if (!song || song.type !== 'local') continue;
@@ -51,7 +51,9 @@
     get('playlist-transfer-status').textContent = status;
     get('playlist-transfer-report').replaceChildren();
     get('playlist-transfer-name-field').hidden = !isImport;
+    if (!isImport) get('playlist-transfer-folder-field').hidden = true;
     dialog.querySelector('[data-playlist-transfer-label]').textContent = fieldText('歌单名称', 'Playlist name');
+    dialog.querySelector('[data-playlist-transfer-folder-label]').textContent = fieldText('重新匹配的音乐目录', 'Music folder for relinking');
     confirmButton.textContent = fieldText('创建歌单', 'Create playlist');
     confirmButton.hidden = !isImport;
     closeButton.textContent = isImport ? fieldText('取消', 'Cancel') : fieldText('关闭', 'Close');
@@ -63,7 +65,10 @@
     const duplicateText = !result.duplicates ? '' : fieldText('，跳过重复项 ' + result.duplicates + ' 条', ' · ' + result.duplicates + ' duplicates');
     const changedText = changed ? fieldText('曲库已变化，请重新核对。', 'The library changed. Review the new matches. ') : '';
     setup(host.uiText('导入 M3U 歌单'), changedText + status + duplicateText, true);
+    get('playlist-transfer-folder-field').hidden = folderSelect.options.length < 2
+      || !(folderSelect.value || result.missing.length || result.ambiguous.length);
     const groups = get('playlist-transfer-report');
+    appendPaths(groups, fieldText('已重新定位', 'Relinked'), result.relinked.map(entry => entry.source + ' → ' + entry.path));
     appendPaths(groups, fieldText('曲库中找不到', 'Missing from library'), result.missing);
     appendPaths(groups, fieldText('匹配到多首歌', 'Multiple matches'), result.ambiguous);
     appendPaths(groups, fieldText('不是本地文件路径', 'Unsupported paths'), result.unsupported);
@@ -77,7 +82,7 @@
     else if (error === 'empty') status = fieldText('这张歌单没有可导出的本地歌曲。', 'This playlist has no local tracks to export.');
     else status = writing
       ? fieldText('无法写入歌单文件。', 'Could not write the playlist file.')
-      : fieldText('无法读取歌单文件。请使用 UTF-8 编码的 M3U 或 M3U8。', 'Could not read the playlist. Use a UTF-8 M3U or M3U8 file.');
+      : fieldText('无法读取歌单文件。支持 UTF-8 歌单和 GB18030 编码的 M3U。', 'Could not read the playlist. Use a UTF-8 playlist or a GB18030 M3U file.');
     setup(host.uiText(writing ? '导出 M3U8 歌单' : '导入 M3U 歌单'), status, false);
   }
 
@@ -94,7 +99,7 @@
         if (!file) return finish({ canceled: true });
         if (file.size > m3u.maxBytes) return finish({ error: 'size' });
         try {
-          const text = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer());
+          const text = m3u.decode(await file.arrayBuffer(), file.name);
           finish({ fileName: file.name, text });
         } catch (_) { finish({ error: 'read' }); }
       }, { once: true });
@@ -114,8 +119,12 @@
       const parsed = m3u.parse(selected.text);
       const name = parsed.name || selected.fileName.replace(/\.m3u8?$/i, '') || fieldText('导入的歌单', 'Imported playlist');
       nameInput.value = name.trim().slice(0, 40);
-      pending = { paths: parsed.paths, filePath: selected.filePath, result: m3u.match(parsed.paths, candidateCatalog(), selected.filePath) };
-      reportImport(pending.result, false);
+      const folders = host.mineradioBackupMusicFolders();
+      const result = m3u.match(parsed.paths, candidateCatalog(folders), selected.filePath);
+      folderSelect.replaceChildren(new host.Option(fieldText('按原路径匹配', 'Match original paths'), ''),
+        ...folders.map(folder => new host.Option(folder, folder)));
+      pending = { paths: parsed.paths, filePath: selected.filePath, result };
+      reportImport(result, false);
     } catch (error) { reportProblem(error?.message, false); }
     finally { busy = false; }
   }
@@ -123,7 +132,7 @@
   function commit(event) {
     event.preventDefault();
     if (!pending || confirmButton.disabled) return;
-    const next = m3u.match(pending.paths, candidateCatalog(), pending.filePath);
+    const next = m3u.match(pending.paths, candidateCatalog(), pending.filePath, folderSelect.value);
     const before = pending.result.matches;
     if (next.matches.length !== before.length || next.matches.some((track, index) => track.id !== before[index].id)) {
       pending.result = next;
@@ -189,6 +198,11 @@
 
   get('playlist-transfer-form').addEventListener('submit', commit);
   nameInput.addEventListener('input', () => { confirmButton.disabled = !pending?.result.matches.length || !nameInput.value.trim(); });
+  folderSelect.addEventListener('change', () => {
+    if (!pending) return;
+    pending.result = m3u.match(pending.paths, candidateCatalog(), pending.filePath, folderSelect.value);
+    reportImport(pending.result, false);
+  });
   closeButton.addEventListener('click', () => dialog.close());
   dialog.addEventListener('close', () => { pending = null; });
   dialog.addEventListener('keydown', event => { if (event.key === 'Escape') event.stopPropagation(); });
