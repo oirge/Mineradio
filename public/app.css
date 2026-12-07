@@ -959,8 +959,9 @@ body.login-guide-active #login-guide-canvas{opacity:1}
 #playlist-transfer-report details{margin:6px 0;padding:6px 8px;background:#ffffff0b;border-radius:6px;font-size:12px}
 #playlist-transfer-report summary{cursor:pointer;min-height:24px;display:list-item}
 #playlist-transfer-report ul{max-height:155px;overflow:auto;padding-left:20px;overflow-wrap:anywhere;color:#d0cdd4}
-#playlist-transfer-name-field:not([hidden]){display:grid;gap:5px;margin-top:14px;font-size:12px}
-#playlist-transfer-name,.moments-add-row input{width:100%;min-width:0;box-sizing:border-box;border:1px solid #ffffff29;border-radius:6px;padding:8px;color:#fff;background:#ffffff0c;font:inherit;font-size:13px}
+:is(#playlist-transfer-name-field,#playlist-transfer-folder-field):not([hidden]){display:grid;gap:5px;margin-top:14px;font-size:12px}
+#playlist-transfer-name,#playlist-transfer-folder,.moments-add-row input{width:100%;min-width:0;box-sizing:border-box;border:1px solid #ffffff29;border-radius:6px;padding:8px;color:#fff;background:#ffffff0c;font:inherit;font-size:13px}
+#playlist-transfer-folder{color-scheme:dark}
 #playlist-transfer-confirm:disabled{opacity:.48;cursor:default}
 .moments-current{font-size:13px;color:#d0cdd4;margin-bottom:18px;overflow-wrap:anywhere}
 .moments-add-row{display:grid;grid-template-columns:minmax(42px,auto) minmax(0,1fr) auto;align-items:center;gap:8px}

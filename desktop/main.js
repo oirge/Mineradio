@@ -4868,7 +4868,8 @@ ipcMain.handle('mineradio-import-m3u-file', trustedMainFrameHandler(async (event
     });
     if (result.canceled || !result.filePaths?.[0]) return { canceled: true };
     const filePath = result.filePaths[0];
-    const { maxBytes } = require('../public/playlist-m3u');
+    const fileName = path.basename(filePath);
+    const { maxBytes, decode } = require('../public/playlist-m3u');
     const file = await fs.promises.open(filePath, 'r');
     try {
       const stat = await file.stat();
@@ -4882,7 +4883,7 @@ ipcMain.handle('mineradio-import-m3u-file', trustedMainFrameHandler(async (event
         length += bytesRead;
       }
       if (length > stat.size) return { error: length > maxBytes ? 'size' : 'read' };
-      return { filePath, fileName: path.basename(filePath), text: new TextDecoder('utf-8', { fatal: true }).decode(buffer.subarray(0, length)) };
+      return { filePath, fileName, text: decode(buffer.subarray(0, length), fileName) };
     } finally {
       await file.close();
     }

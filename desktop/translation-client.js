@@ -2,15 +2,11 @@
 
 const { fetchWithSystemCertificateAuthorities } = require('./system-certificate-authorities');
 const { createHash } = require('node:crypto');
-const timers = require('node:timers/promises');
 const { parseLines, normalizeLine } = require('../public/lyric-translation-result');
 
 const TRANSLATION_RESPONSE_MAX_BYTES = 400000;
-const TRANSLATION_TIMEOUT_MS = 90000;
-const MODEL_FALLBACK_DELAY_MS = 8000;
-const CACHED_MODEL_FALLBACK_DELAY_MS = 20000;
-const DISCOVERY_FALLBACK_DELAY_MS = 4000;
-const MODEL_ATTEMPT_TIMEOUT_MS = 60000;
+const TRANSLATION_TIMEOUT_MS = 100000;
+const TRANSLATION_BATCH_TIMEOUT_MS = 210000;
 const MAX_REMEMBERED_SOURCES = 16;
 const RECENT_ATTEMPTS_TTL_MS = 120000;
 const MAX_RECENT_ATTEMPTS = 64;
@@ -33,8 +29,12 @@ function readRetryAfterMs(response) {
   return retryAfter && Number.isFinite(seconds) ? Math.max(0, seconds * 1000)
     : Math.max(0, (Date.parse(retryAfter || '') || 0) - Date.now());
 }
-function redactTranslationMessage(value, configuration) {
-  if (configuration && configuration.builtin) return '默认翻译服务暂不可用，请稍后重试或使用自定义源';
+function redactTranslationMessage(value, configuration, code) {
+  if (configuration && configuration.builtin) {
+    if (code === 'UPSTREAM_TIMEOUT') return '默认翻译服务响应超时，请稍后重试';
+    if (code === 'UPSTREAM_HTTP_429') return '默认翻译服务暂时限流，请稍后重试';
+    return '默认翻译服务暂不可用，请稍后重试或使用自定义源';
+  }
   let message = String(value || '连接翻译服务失败');
   if (configuration && configuration.apiKey) message = message.split(configuration.apiKey).join('[REDACTED]');
   return message.replace(/https?:\/\/[^\s"'<>]+/gi, '[接口地址]').slice(0, 240);
@@ -120,13 +120,21 @@ async function discoverTranslationModels(configuration, fetch, parentSignal) {
   url.pathname = url.pathname.replace(/\/chat\/completions\/?$/, '/models');
   const headers = { Accept: 'application/json' };
   if (configuration.apiKey) headers.Authorization = 'Bearer ' + configuration.apiKey;
-  const response = await fetch(url.toString(), { method: 'GET', headers, redirect: 'error', signal });
-  const text = await readBoundedTranslationResponse(response, controller, signal);
-  if (!response.ok) throw translationError('UPSTREAM_HTTP_' + response.status, '无法获取翻译模型列表', response.status,
-    response.status === 429 || response.status >= 500, readRetryAfterMs(response));
-  const data = JSON.parse(text);
-  return (Array.isArray(data?.data) ? data.data : []).map(entry => entry?.id).filter(model =>
-    typeof model === 'string' && model.trim() && model.length <= 200 && !/[\x00-\x1f\x7f]/.test(model));
+  const timer = setTimeout(() => controller.abort(), TRANSLATION_TIMEOUT_MS);
+  try {
+    const response = await fetch(url.toString(), { method: 'GET', headers, redirect: 'error', signal });
+    const text = await readBoundedTranslationResponse(response, controller, signal);
+    if (!response.ok) throw translationError('UPSTREAM_HTTP_' + response.status, '无法获取翻译模型列表', response.status,
+      response.status === 429 || response.status >= 500, readRetryAfterMs(response));
+    const data = JSON.parse(text);
+    return (Array.isArray(data?.data) ? data.data : []).map(entry => entry?.id).filter(model =>
+      typeof model === 'string' && model.trim() && model.length <= 200 && !/[\x00-\x1f\x7f]/.test(model));
+  } catch (error) {
+    if (error.name === 'AbortError') throw translationError('UPSTREAM_TIMEOUT', '获取翻译模型列表超时');
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 async function requestTranslation(configuration, messages, options = {}) {
   if (!configuration || !configuration.enabled || !configuration.endpoint || configuration.keyUnavailable) {
@@ -138,13 +146,13 @@ async function requestTranslation(configuration, messages, options = {}) {
     if (options.signal.aborted) cancel();
     else options.signal.addEventListener('abort', cancel, { once: true });
   }
-  const timeoutMs = options.timeoutMs || TRANSLATION_TIMEOUT_MS;
+  const preferredModel = configuration.builtin ? configuration.preferredModel : undefined;
+  const timeoutMs = options.timeoutMs || TRANSLATION_BATCH_TIMEOUT_MS;
   let timedOut = false;
   const timer = setTimeout(() => {
     timedOut = true;
     cancel();
   }, timeoutMs);
-  const preferredModel = configuration.builtin ? configuration.preferredModel : undefined;
   const cacheKey = createHash('sha256').update(JSON.stringify([configuration.endpoint, configuration.apiKey,
     configuration.model, preferredModel, configuration.revision, !!configuration.builtin])).digest('hex');
   const cached = workingModels.get(cacheKey);
@@ -157,7 +165,7 @@ async function requestTranslation(configuration, messages, options = {}) {
   const attempted = new Set();
   const lyrics = options.lyricLines;
   const collected = lyrics ? Array(lyrics.length).fill('') : null;
-  let discovery, discoveryError, lastError, fatalError, partialStatus;
+  let discoveryError, lastError, fatalError, partialStatus, interruptedModel;
   let rateLimitCount = 0, backoffUntil = 0, backoffError;
   function observeBackoff(error) {
     if (error.status === 429) rateLimitCount++;
@@ -203,65 +211,61 @@ async function requestTranslation(configuration, messages, options = {}) {
     throw translationError('INVALID_TRANSLATION', '译文为空、重复原文或语言不匹配', 502, true);
   }
 
-  async function tryModels() {
-    while (!controller.signal.aborted && backoffUntil <= Date.now()) {
-      let model = preferred.shift();
-      let moreModels = preferred.length > 0;
-      if (!model) {
-        const models = await (discovery ||= findModels());
-        if (controller.signal.aborted || backoffUntil > Date.now()) break;
-        model = models.shift();
-        if (!model) break;
-        moreModels = models.length > 0;
-      }
-      attempted.add(model);
-      const candidate = { ...configuration, model };
-      const attempt = {
-        ...options,
-        signal: controller.signal,
-        timeoutMs: model === preferredModel || moreModels ? Math.min(timeoutMs, MODEL_ATTEMPT_TIMEOUT_MS) : timeoutMs,
-      };
+  async function tryModel(model) {
+    attempted.add(model);
+    const candidate = { ...configuration, model };
+    const attempt = {
+      ...options,
+      signal: controller.signal,
+      timeoutMs: Math.min(timeoutMs, TRANSLATION_TIMEOUT_MS),
+    };
+    try {
+      let result;
       try {
-        let result;
-        try {
-          result = await requestTranslationModel(candidate, messages, attempt);
-        } catch (error) {
-          if (!['UPSTREAM_HTTP_400', 'UPSTREAM_HTTP_422'].includes(error.code)) throw error;
-          if (controller.signal.aborted || backoffUntil > Date.now()) break;
-          result = await requestTranslationModel(candidate, messages, { ...attempt, omitTemperature: true });
-        }
-        if (controller.signal.aborted) break;
-        return acceptModelReply(model, result);
+        result = await requestTranslationModel(candidate, messages, attempt);
       } catch (error) {
-        if (controller.signal.aborted) break;
-        const temporaryThrottle = error.status === 429 || (error.status === 503 && error.retryAfterMs > 0);
-        if (!temporaryThrottle && model === cached?.model && workingModels.get(cacheKey) === cached) workingModels.delete(cacheKey);
-        lastError = error;
-        observeBackoff(error);
-        if (error.code === 'UPSTREAM_HTTP_401' || error.code === 'UPSTREAM_RESPONSE_TOO_LARGE') {
-          fatalError = error;
-          cancel();
-        }
+        if (!['UPSTREAM_HTTP_400', 'UPSTREAM_HTTP_422'].includes(error.code)) throw error;
+        if (controller.signal.aborted || backoffUntil > Date.now()) return null;
+        result = await requestTranslationModel(candidate, messages, { ...attempt, omitTemperature: true });
       }
+      if (!controller.signal.aborted) return acceptModelReply(model, result);
+    } catch (error) {
+      if (controller.signal.aborted) return null;
+      const temporaryThrottle = error.status === 429 || (error.status === 503 && error.retryAfterMs > 0);
+      if (!temporaryThrottle && model === cached?.model && workingModels.get(cacheKey) === cached) workingModels.delete(cacheKey);
+      lastError = error;
+      observeBackoff(error);
+      if (error.code === 'UPSTREAM_HTTP_401' || error.code === 'UPSTREAM_RESPONSE_TOO_LARGE') {
+        fatalError = error;
+        cancel();
+      }
+    }
+    return null;
+  }
+
+  async function tryModels() {
+    const candidates = preferred.filter(model => !attemptOrder.has(model));
+    let discovered = false;
+    while (!controller.signal.aborted && backoffUntil <= Date.now()) {
+      if (!candidates.length && !discovered) {
+        discovered = true;
+        const models = await findModels();
+        if (controller.signal.aborted || backoffUntil > Date.now()) break;
+        candidates.push(...models.filter(model => !attemptOrder.has(model)),
+          ...preferred.filter(model => attemptOrder.has(model)),
+          ...models.filter(model => attemptOrder.has(model)));
+      }
+      const model = candidates.shift();
+      if (!model) break;
+      const selection = await tryModel(model);
+      if (timedOut) interruptedModel = model;
+      if (selection) return selection;
     }
     throw selectionError();
   }
 
   try {
-    let selection;
-    if (preferredModel) {
-      // Give the bundled preference its own attempt before trying another model.
-      selection = await tryModels();
-    } else {
-      const recentlyWorking = cachedModel && !attemptOrder.has(cachedModel);
-      const initialDelay = preferred.length ? MODEL_FALLBACK_DELAY_MS : DISCOVERY_FALLBACK_DELAY_MS;
-      const fallbackDelay = recentlyWorking ? CACHED_MODEL_FALLBACK_DELAY_MS : initialDelay;
-      // Each attempt loop is serial. A slow primary can start one additional loop.
-      const primary = tryModels();
-      const earlyReply = await Promise.race([primary, timers.setTimeout(fallbackDelay, null, { signal: controller.signal })]);
-      selection = earlyReply || await Promise.any([primary, tryModels()]);
-    }
-    const { model, result } = selection;
+    const { model, result } = await tryModels();
     if (controller.signal.aborted) throw selectionError();
     if (model) {
       rememberForSource(workingModels, cacheKey, { model, expires: Date.now() + 10 * 60 * 1000 });
@@ -270,11 +274,11 @@ async function requestTranslation(configuration, messages, options = {}) {
     return result;
   } catch (_) {
     if (timedOut && attempted.size && !fatalError && !options.signal?.aborted) {
-      // Start the next discovery with models that the deadline prevented us from reaching.
+      // Give models that received no full attempt priority on the next batch.
       const history = recentModelAttempts.get(cacheKey);
       const earlier = history?.expires > Date.now() ? history.models.filter(model => !attempted.has(model)) : [];
       rememberForSource(recentModelAttempts, cacheKey, {
-        models: [...earlier, ...attempted].slice(-MAX_RECENT_ATTEMPTS),
+        models: [...earlier, ...attempted].filter(model => model !== interruptedModel).slice(-MAX_RECENT_ATTEMPTS),
         expires: Date.now() + RECENT_ATTEMPTS_TTL_MS
       });
     }
@@ -282,7 +286,7 @@ async function requestTranslation(configuration, messages, options = {}) {
     if (partialStatus !== undefined && !fatalError && !options.signal?.aborted) {
       return { status: partialStatus, translations: collected, retryAfterMs: error.retryAfterMs };
     }
-    error.message = redactTranslationMessage(error.message, configuration);
+    error.message = redactTranslationMessage(error.message, configuration, error.code);
     throw error;
   } finally {
     cancel();
@@ -296,7 +300,11 @@ async function testTranslationConfiguration(configuration, options) {
     const content = result.data && result.data.choices && result.data.choices[0] && result.data.choices[0].message && result.data.choices[0].message.content;
     if (typeof content !== 'string' || !content.trim()) return { ok: false, message: '接口已连接，但模型未返回有效内容' };
     return { ok: true, message: '连接成功，模型可用' };
-  } catch (error) { return { ok: false, code: error.code || 'UPSTREAM_NETWORK_ERROR', message: redactTranslationMessage(error.message, configuration) }; }
+  } catch (error) {
+    const code = error.code || 'UPSTREAM_NETWORK_ERROR';
+    return { ok: false, code, message: redactTranslationMessage(error.message, configuration, code) };
+  }
 }
 
-module.exports = { TRANSLATION_RESPONSE_MAX_BYTES, TRANSLATION_TIMEOUT_MS, requestTranslation, testTranslationConfiguration, redactTranslationMessage };
+module.exports = { TRANSLATION_RESPONSE_MAX_BYTES, TRANSLATION_TIMEOUT_MS, TRANSLATION_BATCH_TIMEOUT_MS,
+  requestTranslation, testTranslationConfiguration, redactTranslationMessage };

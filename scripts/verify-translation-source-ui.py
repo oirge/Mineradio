@@ -2,9 +2,10 @@
 import argparse
 import json
 from pathlib import Path
+from unittest.mock import patch
 import wave
 
-from playwright.sync_api import sync_playwright, expect
+from playwright.sync_api import Error, expect, sync_playwright
 from ui_browser import launch_browser, capture_screenshot
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -25,7 +26,20 @@ with wave.open(str(audio_file), 'wb') as stream:
 lyric = audio_file.with_suffix('.lrc')
 lyric.write_text('[00:00.00]A local lyric for settings verification\n[00:10.00]Keep one audio engine', encoding='utf-8')
 
-with sync_playwright() as playwright:
+def capture_settings_screenshot(page, name):
+    page.wait_for_function("""async () => {
+        const faces = await Promise.all([
+            document.fonts.load('13px Inter', 'Custom translation source'),
+            document.fonts.load('13px "Noto Sans SC"', '自定义翻译源')
+        ]);
+        return faces.every(group => group.length > 0 && group.every(face => face.status === 'loaded'));
+    }""", timeout=15000)
+    capture_screenshot(page, path=str(OUT / name))
+
+
+# This suite waits for the dialog's bundled fonts before capture. Playwright's
+# default wait includes unrelated faces elsewhere in the player.
+with patch.dict('os.environ', {'PW_TEST_SCREENSHOT_NO_FONTS_READY': '1'}), sync_playwright() as playwright:
     browser = launch_browser(playwright)
     page = browser.new_page(viewport={'width': 1440, 'height': 900}, locale='zh-CN')
     page.set_default_timeout(15000)
@@ -144,7 +158,7 @@ with sync_playwright() as playwright:
         page.locator('#translation-source-save').focus()
         page.keyboard.press('Tab')
         expect(page.locator('#translation-source-close')).to_be_focused()
-        capture_screenshot(page, path=str(OUT / 'folia-source-zh.png'))
+        capture_settings_screenshot(page, 'folia-source-zh.png')
         page.keyboard.press('Escape')
         expect(page.locator('#translation-source-modal')).to_have_attribute('aria-hidden', 'true')
         assert page.evaluate('audio === __translationAudio && audioCtx === __translationAudioContext && audio.paused')
@@ -160,7 +174,7 @@ with sync_playwright() as playwright:
         expect(child.get_by_test_id('local-command-palette')).to_have_count(0)
         expect(page.locator('#translation-source-modal')).to_have_attribute('aria-hidden', 'false')
         expect(page.locator('#translation-source-title')).to_have_text('Custom translation source')
-        capture_screenshot(page, path=str(OUT / 'folia-source-en.png'))
+        capture_settings_screenshot(page, 'folia-source-en.png')
         close_with_keyboard()
         assert_private()
         done('English Folia command search reaches the host source settings and closes with the keyboard')
@@ -168,6 +182,10 @@ with sync_playwright() as playwright:
         report = {'checks': checks, 'errors': errors, 'translationRequests': translation_requests,
                   'limitations': ['Settings IPC and connection checks use sanitized browser stubs; native encryption and real upstream connections are verified separately.']}
         (OUT / 'acceptance.json').write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
-        if len(checks) < 7:
-            capture_screenshot(page, path=str(OUT / 'failure.png'))
-        browser.close()
+        try:
+            if len(checks) < 7:
+                capture_screenshot(page, path=str(OUT / 'failure.png'))
+        except Error as error:
+            print(f'Could not capture failure screenshot: {error}', flush=True)
+        finally:
+            browser.close()
