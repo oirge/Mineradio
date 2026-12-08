@@ -86,7 +86,9 @@ test('keyboard focus keeps the Folia controls visible while choosing a playlist'
 });
 
 test('Folia volume bar keeps the percentage beside the slider', () => {
-  assert.match(controls, /data-testid="local-volume"[\s\S]{0,500}?<span className="local-volume-value" data-testid="local-volume-value">\{Math\.round\(\(state\?\.volume \?\? 1\) \* 100\)\}%<\/span>/);
+  assert.match(controls, /const displayedVolume = volumePreview \?\? state\?\.volume \?\? 1/);
+  assert.match(controls, /data-testid="local-volume"[^>]+value=\{displayedVolume\}/);
+  assert.match(controls, /data-testid="local-volume-value">\{Math\.round\(displayedVolume \* 100\)\}%<\/span>/);
   assert.match(localCss, /\.local-volume-value\{[^}]*min-width:30px[^}]*text-align:right[^}]*font-variant-numeric:tabular-nums/);
 });
 test('Folia volume wheel uses Mineradio direction and configured step', () => {
@@ -112,5 +114,5 @@ test('rapid Folia wheel input starts from the latest pending volume', () => {
   assert.match(controls, /const pendingVolume = useRef<\{ volume: number; command: LocalCommand \} \| null>\(null\)/);
   assert.match(controls, /pendingVolume\.current = \{ volume: next, command \}/);
   assert.match(controls, /pending\?\.command === command \? pending\.volume : latestVolume\.current/);
-  assert.match(controls, /request === volumeRequest\.current\) pendingVolume\.current = null/);
+  assert.match(controls, /if \(request !== volumeRequest\.current\) return;\s*pendingVolume\.current = null;\s*setVolumePreview\(null\)/);
 });

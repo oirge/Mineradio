@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useMotionValueEvent, type MotionValue } from 'framer-motion';
 import { ListMusic, Pause, Play, SkipBack, SkipForward, Volume2, VolumeX } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -37,6 +37,9 @@ export default function PlayerControls({ state, currentTime, command, onQueue, o
     const pendingVolume = useRef<{ volume: number; command: LocalCommand } | null>(null);
     const latestVolume = useRef(state?.volume ?? 1);
     const volumeRequest = useRef(0);
+    const [volumePreview, setVolumePreview] = useState<number | null>(null);
+    const displayedVolume = volumePreview ?? state?.volume ?? 1;
+    const displayedMute = volumePreview === null ? state?.muted ?? false : volumePreview === 0;
     const duration = Math.max(0, state?.duration || 0);
     const run = (method: string, params?: Record<string, unknown>) => { void command(method, params).catch(() => {}); };
     latestVolume.current = state?.volume ?? 1;
@@ -44,10 +47,14 @@ export default function PlayerControls({ state, currentTime, command, onQueue, o
         const next = Math.max(0, Math.min(1, volume));
         const request = ++volumeRequest.current;
         pendingVolume.current = { volume: next, command };
+        // Keep the slider and mute icon in sync while the host applies the new gain.
+        setVolumePreview(next);
         void command('setVolume', { volume: next })
             .catch(() => {})
             .finally(() => {
-                if (request === volumeRequest.current) pendingVolume.current = null;
+                if (request !== volumeRequest.current) return;
+                pendingVolume.current = null;
+                setVolumePreview(null);
             });
     }, [command]);
     const handleVolumeWheel = useCallback((event: WheelEvent) => {
@@ -101,12 +108,12 @@ export default function PlayerControls({ state, currentTime, command, onQueue, o
             </div>
             <div className="local-transport-side local-volume">
                 <div ref={volumeControl} className="local-volume-control" data-testid="local-volume-control">
-                    <button aria-label={t('mute')} title={t('mute')} aria-pressed={state?.muted || false} onClick={() => run('setMuted', { muted: !state?.muted })}>
-                        {state?.muted ? <VolumeX size={18} /> : <Volume2 size={18} />}
+                    <button aria-label={t('mute')} title={t('mute')} aria-pressed={displayedMute} onClick={() => run('setMuted', { muted: !displayedMute })}>
+                        {displayedMute ? <VolumeX size={18} /> : <Volume2 size={18} />}
                     </button>
-                    <input data-testid="local-volume" aria-label={t('volume')} type="range" min="0" max="1" step="0.01" value={state?.volume ?? 1}
+                    <input data-testid="local-volume" aria-label={t('volume')} type="range" min="0" max="1" step="0.01" value={displayedVolume}
                         onChange={(event) => commitVolume(Number(event.currentTarget.value))} />
-                    <span className="local-volume-value" data-testid="local-volume-value">{Math.round((state?.volume ?? 1) * 100)}%</span>
+                    <span className="local-volume-value" data-testid="local-volume-value">{Math.round(displayedVolume * 100)}%</span>
                 </div>
                 <button aria-label={t('queue')} title={t('queue')} onClick={onQueue}><ListMusic size={19} /></button>
             </div>

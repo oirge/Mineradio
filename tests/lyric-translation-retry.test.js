@@ -116,6 +116,32 @@ test('partial result retries only missing numbered lines without shifting transl
   assert.equal(c.scope.lyricLlmTranslateState.done, 3);
 });
 
+test('streaming updates the exact lyric line before the batch ends and retries just the missing line', async () => {
+  let stream;
+  const body = new ReadableStream({ start(controller) { stream = controller; } });
+  const c = client({
+    lines: ['第一行', '第二行'],
+    fetch: (_request, n) => Promise.resolve(n === 1
+      ? new Response(body, { headers: { 'content-type': 'text/event-stream; charset=utf-8' } })
+      : Response.json({ ok: true, translations: ['First line.'] })),
+  });
+  await c.start();
+  assert.equal(c.requests[0].data.stream, true);
+  stream.enqueue(new TextEncoder().encode('data: {"type":"line","index":1,"translation":"Second line."}\n\n'));
+  await settle();
+  assert.equal(c.scope.lyricsLines[0].translation, undefined);
+  assert.equal(c.scope.lyricsLines[1].translation, 'Second line.');
+  assert.equal(c.scope.lyricLlmTranslateState.running, true);
+  assert.ok(c.chips.includes('翻译歌词 1/2'));
+  stream.close();
+  await settle();
+  await c.fire(2000);
+  assert.deepEqual(c.requests[1].data.lyricLines, [{ text: '第一行', target: 'English' }]);
+  assert.equal(c.scope.lyricsLines[0].translation, 'First line.');
+  await c.finish();
+  assert.equal(c.scope.lyricLlmTranslateState.done, 2);
+});
+
 test('mixed-language lyrics are sent as a batch per target and attached in song order', async () => {
   const expected = {
     'Back to the shore.': '回到岸边。',

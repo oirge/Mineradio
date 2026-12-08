@@ -1017,6 +1017,27 @@ function createLocalLibraryStore(options) {
     return params;
   }
 
+  // A prefetch may finish while playback has just refreshed the original lyric. Merge only the translated lines.
+  function putLyricRecord(upsert, record) {
+    const key = record ? toText(record.id) : '';
+    if (!key) return false;
+    const patch = record.localLyricTranslationPatch;
+    if (patch && typeof patch === 'object' && !Array.isArray(patch)) {
+      const row = prepare('SELECT extra FROM lyrics WHERE song_key=?').get(key);
+      const extra = {};
+      if (row) mergeExtraFields(extra, row.extra);
+      extra.localLyricTranslations = { v: 1, map: { ...extra.localLyricTranslations?.map, ...patch } };
+      if (row) {
+        prepare('UPDATE lyrics SET extra=? WHERE song_key=?').run(JSON.stringify(extra), key);
+      } else {
+        upsert.run(...buildLyricUpsertParams({ id: key, localLyricTranslations: extra.localLyricTranslations }));
+      }
+      return true;
+    }
+    upsert.run(...buildLyricUpsertParams(record));
+    return true;
+  }
+
   /**
    * 写入歌词缓存记录。
    * @param {object} record 渲染层歌词缓存记录。
@@ -1028,10 +1049,7 @@ function createLocalLibraryStore(options) {
     const done = inTransaction(() => {
       const upsert = prepare(LYRIC_UPSERT_SQL);
       if (!upsert) return null;
-      const params = buildLyricUpsertParams(record);
-      if (!params) return null;
-      upsert.run(...params);
-      return true;
+      return putLyricRecord(upsert, record);
     });
     if (!done) return { ok: false, error: openError || 'LOCAL_LIBRARY_DB_LYRIC_FAILED' };
     return { ok: true };
@@ -1050,10 +1068,7 @@ function createLocalLibraryStore(options) {
       if (!upsert) return null;
       let count = 0;
       for (let i = 0; i < list.length; i += 1) {
-        const params = buildLyricUpsertParams(list[i]);
-        if (!params) continue;
-        upsert.run(...params);
-        count += 1;
+        if (putLyricRecord(upsert, list[i])) count += 1;
       }
       return count;
     });

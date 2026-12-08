@@ -101,7 +101,7 @@ test('翻译服务：用户配置代理/调度门控/批处理/缓存齐全', ()
   assert.doesNotMatch(serverJs, /const LYRIC_TRANSLATE_(?:ENDPOINT|API_KEY|MODEL) =/);
   assert.doesNotMatch(serverJs, /LYRIC_MYMEMORY_ENDPOINT/);
   assert.match(serverJs, /translationSettingsProvider && translationSettingsProvider\(\)/);
-  assert.match(serverJs, /requestTranslation\(configuration, messages/);
+  assert.match(serverJs, /requestTranslation\(configuration, prompt/);
   assert.match(appJs, /translateFetch\('\/api\/lyric-translate', \{/);
   assert.match(appJs, /mineradioAuthorizedFetch/);
   assert.match(appJs, /var LYRIC_LLM_TRANSLATE_STORE_KEY = 'mineradio-lyric-llm-translation-v1';/);
@@ -250,7 +250,7 @@ test('翻译进度角标：元素、状态字段、调度/批次/完成/失败�
   assert.match(appJs, /function setLyricTranslateChip\(text, opts\) \{/);
   // 调度阶段：无待译清空旧进度，完成/失败提示保留自身隐藏窗口。
   const scheduleChunk = slice(appJs, 'function scheduleLyricLlmTranslation(force) {', 'function runLyricLlmTranslation(pending, token) {');
-  assert.match(scheduleChunk, /if \(!pending\.length\) \{[^}]*if \(!lyricTranslateChipHideTimer\) setLyricTranslateChip\(null\);\s*return;\s*\}/);
+  assert.match(scheduleChunk, /if \(!pending\.length\) \{[^}]*if \(!lyricTranslateChipHideTimer\) setLyricTranslateChip\(null\);\s*scheduleQueueLyricTranslation\(\);\s*return;\s*\}/);
   assert.match(appJs, /setLyricTranslateChip\('翻译歌词 0\/' \+ pending\.length\);/);
   // 每批完成推进进度
   assert.match(appJs, /state\.done \+= 1/);

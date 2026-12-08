@@ -2975,6 +2975,20 @@ async function handleLyricTranslateRequest(req, res) {
   const controller = new AbortController();
   const cancel = () => { if (!res.writableEnded) controller.abort(); };
   res.on('close', cancel);
+  function sendLine(index, translation) {
+    if (res.destroyed || controller.signal.aborted) return;
+    if (!res.headersSent) res.writeHead(200, {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'X-Accel-Buffering': 'no'
+    });
+    res.write('data: ' + JSON.stringify({ type: 'line', index, translation }) + '\n\n');
+  }
+  function finish(data, status) {
+    if (res.destroyed) return;
+    if (res.headersSent) res.end('data: ' + JSON.stringify({ type: 'result', ...data }) + '\n\n');
+    else sendJSON(res, data, status);
+  }
   try {
     const configuration = translationSettingsProvider && translationSettingsProvider();
     if (!configuration || !configuration.enabled || !configuration.endpoint) {
@@ -2998,24 +3012,32 @@ async function handleLyricTranslateRequest(req, res) {
         || Buffer.byteLength(JSON.stringify(messages), 'utf8') > 64000) {
       sendJSON(res, { ok: false, error: 'MESSAGES_REQUIRED', retryable: false }, 400); return;
     }
+    const lastUser = messages.findLast(message => message.role === 'user');
+    if (!lastUser) {
+      sendJSON(res, { ok: false, error: 'MESSAGES_REQUIRED', retryable: false }, 400); return;
+    }
+    const prompt = lyricLines ? messages : [{ role: 'system', content: '只输出译文。' }, { role: 'user', content: lastUser.content }];
     const temperature = Number.isFinite(Number(body.temperature)) ? Math.max(0, Math.min(2, Number(body.temperature))) : 0.1;
-    const result = await requestTranslation(configuration, messages, { signal: controller.signal, temperature, lyricLines });
+    const result = await requestTranslation(configuration, prompt, {
+      signal: controller.signal, temperature, lyricLines,
+      onLine: lyricLines && body.stream === true ? sendLine : undefined
+    });
     if (result.translations) {
-      if (!res.destroyed) sendJSON(res, { ok: true, status: result.status, translations: result.translations,
+      finish({ ok: true, status: result.status, translations: result.translations,
         retryAfterMs: result.retryAfterMs, revision: configuration.revision });
       return;
     }
     const responseBody = configuration.builtin ? JSON.stringify({ choices: (result.data.choices || []).map(choice => ({
       message: { content: choice && choice.message && choice.message.content || '' }
     })) }) : result.text;
-    if (!res.destroyed) sendJSON(res, { ok: true, status: result.status, body: responseBody, revision: configuration.revision });
+    finish({ ok: true, status: result.status, body: responseBody, revision: configuration.revision });
   } catch (err) {
     if (res.destroyed) return;
     const code = err.code || 'UPSTREAM_NETWORK_ERROR';
     const status = err.status || 502;
     // Do not log upstream URLs, responses, credentials, or raw error objects.
     console.warn('[LyricTranslate]', code, 'status=' + status);
-    sendJSON(res, { ok: false, error: code, code, message: err.message || '连接翻译服务失败', status,
+    finish({ ok: false, error: code, code, message: err.message || '连接翻译服务失败', status,
       retryable: err.retryable !== false, retryAfterMs: err.retryAfterMs || 0 }, status >= 400 && status < 500 ? status : 502);
   } finally { res.removeListener('close', cancel); }
 }

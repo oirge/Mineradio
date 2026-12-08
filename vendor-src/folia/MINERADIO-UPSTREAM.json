@@ -32,12 +32,14 @@
     "scope": "Selective follow-up port: staged/asynchronous Machi program warmup, global lyric rendering quality and per-style overrides, Nebbia preview sizing, whitespace/RTL lyric layout, Nebbia aquarium/rain/dew and transparent player integration. Not a full upstream version upgrade. Selective follow-up: Classic/Partita overlap geometry and local Lattice current-song-only numeric badges. Shared GlowWord/timing/layout helpers extracted as required by the overlap implementation. No Bravais, account, cloud sync or provider application port. Local command search, configurable playback slots and subtitle tools follow PR #1014 using an isolated local registry and the existing host bridge. Audio effects/output are exposed from Mineradio without adopting upstream audio services."
   },
   "decemberSync": {
-    "retrievedAt": "2026-12-04",
+    "retrievedAt": "2026-12-08",
     "sourceCommits": [
       "720a691717db835f4d11e3f68e26a873d57f6750",
-      "a82d000d077e4731427bff895db5dc6b3c3c8c7b"
+      "a82d000d077e4731427bff895db5dc6b3c3c8c7b",
+      "d6faa847ff93589ca3f00679ae6c00250855c3cf",
+      "4bae38ec993a0164f44c5515312d8d9444e73cac"
     ],
-    "scope": "Selective update: staged Lattice radio card reveal and timed CJK segmentation conflict handling. The v0.8.0 M3U and song moments workflows are adapted to the Mineradio host."
+    "scope": "Selective update: staged Lattice radio card reveal, timed CJK segmentation conflict handling, Partita layout cache reuse (PR #1371), and positive volume releasing mute (PR #1362) adapted to the Mineradio host. The v0.8.0 M3U and song moments workflows are adapted to the Mineradio host."
   },
   "stableSync": {
     "retrievedAt": "2026-11-23",

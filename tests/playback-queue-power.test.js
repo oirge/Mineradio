@@ -126,6 +126,7 @@ function loadQueueModule(options) {
     safeShelfRebuild: (reason) => shelfRebuilds.push(String(reason)),
     savePlaybackSession: (force) => sessionSaves.push(!!force),
     markQueueContentChanged: () => {},
+    refreshQueueLyricTranslationOrder: () => {},
     playQueueAt: (idx) => played.push(idx),
     playModeLabel: (mode) => ({ loop: '顺序循环', shuffle: '随机播放', single: '单曲循环' }[mode] || '顺序循环'),
     updatePlayModeButton: () => { context.updatePlayModeButtonRow(); context.updateStopAfterCurrentButton(); },

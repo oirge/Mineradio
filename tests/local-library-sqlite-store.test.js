@@ -24,6 +24,23 @@ async function withStore(run) {
   }
 }
 
+test('translation-only writes merge into the latest lyric record, in either write order', async () => {
+  await withStore(handle => {
+    const id = 'prefetched-song';
+    const early = 'English\u0000前面的歌词', late = 'English\u0000后面的歌词';
+    assert.equal(handle.writeLyricRecords([{ id, localLyricTranslationPatch: { [early]: 'Early line.' } }]).saved, 1);
+    assert.equal(handle.writeLyricRecords([{
+      id, localLyricText: '最新的歌词正文', localLyricLoaded: true, customMarker: 'keep',
+    }]).saved, 1);
+    assert.equal(handle.writeLyricRecords([{ id, localLyricTranslationPatch: { [late]: 'Late line.' } }]).saved, 1);
+    const saved = handle.readLyricRecords([id]).records[id];
+    assert.equal(saved.localLyricText, '最新的歌词正文');
+    assert.equal(saved.localLyricLoaded, true);
+    assert.equal(saved.customMarker, 'keep');
+    assert.deepEqual(saved.localLyricTranslations, { v: 1, map: { [early]: 'Early line.', [late]: 'Late line.' } });
+  });
+});
+
 /**
  * 构造一条归一化后的扫描条目。
  * @param {string} rel 相对路径。

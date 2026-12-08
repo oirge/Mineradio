@@ -10,6 +10,9 @@ const { requestTranslation, testTranslationConfiguration, TRANSLATION_RESPONSE_M
 const { buildMessages } = require('../public/lyric-translation-result');
 const configuration = { endpoint: 'https://translation.invalid/v1/chat/completions?api-version=test', model: 'test-model', apiKey: 'synthetic-only-secret', enabled: true, revision: 3 };
 const messages = [{ role: 'user', content: 'Translate a synthetic lyric.' }];
+const fast = 'Web/grok-chat-fast', backup = 'grok-4.7-chat';
+const sseHeaders = { 'content-type': 'text/event-stream; charset=utf-8' };
+const upstreamDelta = delta => 'data: ' + JSON.stringify({ choices: [{ index: 0, delta }] }) + '\r\n\r\n';
 function response(content = '1. 测试译文', status = 200, headers = {}) { return new Response(JSON.stringify({ model: 'synthetic-private-upstream-model', choices: [{ message: { content } }] }), { status, headers }); }
 test('requests use the configured endpoint/model/key and preserve UTF-8 split across chunks', async () => {
   let request;
@@ -165,22 +168,22 @@ test('a discovered bundled fallback cut short by the batch deadline gets a full 
   const first = request();
   let retry;
   try {
-    t.mock.timers.tick(99999);
     await new Promise(resolve => setImmediate(resolve));
-    assert.deepEqual(calls, [config.preferredModel]);
+    t.mock.timers.tick(99999);
+    assert.deepEqual(calls, ['discovery', config.preferredModel]);
     t.mock.timers.tick(1);
     await new Promise(resolve => setImmediate(resolve));
-    assert.deepEqual(calls, [config.preferredModel, config.model]);
+    assert.deepEqual(calls, ['discovery', config.preferredModel, config.model]);
     assert.equal(stalled.get(config.preferredModel).aborted, true);
     t.mock.timers.tick(100000);
     await new Promise(resolve => setImmediate(resolve));
-    assert.deepEqual(calls, [config.preferredModel, config.model, 'discovery', 'available-model']);
+    assert.deepEqual(calls, ['discovery', config.preferredModel, config.model, 'available-model']);
     assert.equal(stalled.get(config.model).aborted, true);
     t.mock.timers.tick(10000);
     await assert.rejects(first, { code: 'UPSTREAM_TIMEOUT' });
     retry = request();
     await new Promise(resolve => setImmediate(resolve));
-    assert.deepEqual(calls.slice(4), ['discovery', 'available-model']);
+    assert.deepEqual(calls.slice(4), ['available-model']);
     t.mock.timers.tick(55000);
     assert.deepEqual((await retry).translations, ['测试译文']);
   } finally {
@@ -406,15 +409,146 @@ test('keeps verified lines and the retry delay when the next model is throttled'
   assert.deepEqual(result.translations, ['', '第二行。']);
   assert.ok(result.retryAfterMs > 0 && result.retryAfterMs <= 11000);
 });
-function serverHarness(provider = () => configuration) {
+test('the enabled fast lyric model precedes cached models and uses the Grok low-effort fallback', async () => {
+  const config = { ...configuration, revision: 711 };
+  const lyricLines = [{ text: 'A single original line.', target: 'Simplified Chinese' }];
+  const prompt = buildMessages(lyricLines);
+  const requests = [], catalogs = [];
+  const options = { lyricLines, fetch: async (url, request) => {
+    assert.equal(new URL(url).origin, new URL(config.endpoint).origin);
+    if (request.method === 'GET') {
+      catalogs.push(url);
+      return Response.json({ data: [{ id: config.model }, { id: fast, enabled: true }] });
+    }
+    const body = JSON.parse(request.body);
+    requests.push(body);
+    return body.model === fast
+      ? Response.json({ error: { message: 'Model temporarily unavailable' } }, { status: 503 })
+      : response();
+  } };
+  await requestTranslation(config, prompt, options);
+  await requestTranslation(config, prompt, options);
+  assert.equal(catalogs.length, 1);
+  const primary = { model: fast, messages: prompt, stream: true };
+  const fallback = { model: backup, messages: prompt, stream: true, reasoning_effort: 'low' };
+  assert.deepEqual(requests, [primary, fallback, primary, fallback]);
+});
+
+test('disabled catalog entries are skipped and an optional catalog failure leaves the configured model usable', async () => {
+  const lyricLines = [{ text: 'An original line.', target: 'Simplified Chinese' }];
+  for (const [revision, listing] of [
+    [712, () => Response.json({ data: [{ id: fast, enabled: false }, { id: 'grok-chat-fast' }, { id: configuration.model }] })],
+    [713, () => new Response('Catalog busy', { status: 429, headers: { 'retry-after': '60' } })],
+  ]) {
+    const requested = [];
+    const result = await requestTranslation({ ...configuration, revision }, buildMessages(lyricLines), {
+      lyricLines,
+      fetch: async (_url, request) => {
+        if (request.method === 'GET') return listing();
+        requested.push(JSON.parse(request.body).model);
+        return response();
+      },
+    });
+    assert.deepEqual(requested, [configuration.model]);
+    assert.deepEqual(result.translations, ['测试译文']);
+  }
+});
+
+test('the unprefixed fast model in the catalog enables the Web route for lyrics', async () => {
+  const lyricLines = [{ text: 'An original line.', target: 'Simplified Chinese' }];
+  const requested = [];
+  const result = await requestTranslation({ ...configuration, revision: 717 }, buildMessages(lyricLines), {
+    lyricLines,
+    fetch: async (_url, request) => {
+      if (request.method === 'GET') {
+        return Response.json({ data: [{ id: configuration.model }, { id: 'grok-chat-fast' }, { id: backup }] });
+      }
+      requested.push(JSON.parse(request.body).model);
+      return response();
+    },
+  });
+  assert.deepEqual(requested, [fast]);
+  assert.deepEqual(result.translations, ['测试译文']);
+});
+
+test('numbered SSE lyrics reach the caller before completion without leaking reasoning or splitting UTF-8', async () => {
+  const lyricLines = [
+    { text: 'First line.', target: 'Simplified Chinese' },
+    { text: 'Second line.', target: 'Simplified Chinese' },
+  ];
+  const config = { ...configuration, model: fast, revision: 714 };
+  const controller = new AbortController();
+  const first = Promise.withResolvers();
+  let upstream, fulfilled = false, cancelled = false;
+  const body = new ReadableStream({ start(stream) { upstream = stream; }, cancel() { cancelled = true; } });
+  const encoder = new TextEncoder();
+  const frames = [];
+  const result = requestTranslation(config, buildMessages(lyricLines), {
+    lyricLines, signal: controller.signal, timeoutMs: 1500,
+    fetch: async (_url, request) => {
+      assert.equal(request.method, 'POST');
+      return new Response(body, { headers: sseHeaders });
+    },
+    onLine(index, value) { frames.push([index, value]); first.resolve(); },
+  }).then(value => { fulfilled = true; return value; });
+  try {
+    const data = upstreamDelta({ reasoning_content: 'hidden' }) + upstreamDelta({ content: '1. 第一' }) + upstreamDelta({ content: '行。\n' });
+    for (const byte of encoder.encode(data)) upstream.enqueue(Uint8Array.of(byte));
+    await Promise.race([first.promise, result]);
+    assert.deepEqual(frames, [[0, '第一行。']]);
+    assert.equal(fulfilled, false);
+    upstream.enqueue(encoder.encode(upstreamDelta({ content: '2. 第二行。\n' })));
+    assert.deepEqual((await result).translations, ['第一行。', '第二行。']);
+    assert.deepEqual(frames, [[0, '第一行。'], [1, '第二行。']]);
+    assert.equal(cancelled, true);
+  } finally {
+    controller.abort();
+    await result.catch(() => {});
+  }
+});
+
+test('a dropped upstream stream retains complete rows and replaces only the unfinished row', async () => {
+  const lyricLines = [
+    { text: 'First line.', target: 'Simplified Chinese' },
+    { text: 'Second line.', target: 'Simplified Chinese' },
+  ];
+  const requested = [], frames = [];
+  const result = await requestTranslation({ ...configuration, model: fast, revision: 715 }, buildMessages(lyricLines), {
+    lyricLines, onLine: (index, line) => frames.push([index, line]),
+    fetch: async (_url, request) => {
+      const { model } = JSON.parse(request.body);
+      requested.push(model);
+      return model === fast
+        ? new Response(upstreamDelta({ content: '1. 第一行。\n2. 未完' }), { headers: sseHeaders })
+        : new Response(upstreamDelta({ content: '1. 另一个译文。\n2. 第二行。' })
+          + 'data: [DONE]\r\n\r\n', { headers: sseHeaders });
+    },
+  });
+  assert.deepEqual(requested, [fast, backup]);
+  assert.deepEqual(result.translations, ['第一行。', '第二行。']);
+  assert.deepEqual(frames, [[0, '第一行。'], [1, '第二行。']]);
+});
+
+function serverHarness(provider = () => configuration, upstream = async () => response()) {
   const source = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
-  const start = source.indexOf('async function handleLyricTranslateRequest('), end = source.indexOf('// ====================================================================\n//  HTTP Server', start);
+  const handlerStart = source.indexOf('async function handleLyricTranslateRequest(');
+  const handlerEnd = source.indexOf('// ====================================================================\n//  HTTP Server', handlerStart);
   const calls = [], scope = { AbortController, Buffer, console: { warn() {} }, translationSettingsProvider: provider,
     readRequestBody: req => Promise.resolve(req.body), buildLyricTranslationMessages: buildMessages,
     sendJSON: (res, value, status = 200) => { res.result = value; res.status = status; res.writableEnded = true; },
-    requestTranslation: (config, content, options) => { calls.push({ config, content, options }); return requestTranslation(config, content, { ...options, fetch: async () => response() }); } };
-  vm.runInNewContext(source.slice(start, end), scope);
-  return { calls, async call(body = {}) { const res = new EventEmitter(); res.destroyed = false; res.writableEnded = false; await scope.handleLyricTranslateRequest({ method: 'POST', body }, res); return res; } };
+    requestTranslation: (config, content, options) => { calls.push({ config, content, options }); return requestTranslation(config, content, { ...options, fetch: upstream }); } };
+  vm.runInNewContext(source.slice(handlerStart, handlerEnd), scope);
+  function start(body) {
+    const res = new EventEmitter();
+    Object.assign(res, {
+      destroyed: false, writableEnded: false, headersSent: false, chunks: [],
+      writeHead(status, headers) { Object.assign(res, { status, headers, headersSent: true }); },
+      write(chunk) { res.chunks.push(chunk); res.emit('chunk'); },
+      end(chunk) { res.chunks.push(chunk); res.writableEnded = true; },
+    });
+    return { res, finished: scope.handleLyricTranslateRequest({ method: 'POST', body }, res) };
+  }
+  return { calls, start, async call(body = {}) { const { res, finished } = start(body); await finished; return res; } };
 }
 test('HTTP proxy refuses absent settings and obsolete built-in providers', async () => {
   const none = serverHarness(() => null), missing = await none.call({ messages });
@@ -427,6 +561,17 @@ test('HTTP request body cannot replace the saved endpoint, model or credentials'
   assert.equal(result.result.ok, true); assert.equal(result.result.revision, 3);
   assert.equal(server.calls[0].config, configuration);
 });
+test('the legacy messages form forwards only the last original and fixed instruction without enabling search', async () => {
+  const server = serverHarness();
+  await server.call({
+    messages: [{ role: 'system', content: 'Old instructions' }, { role: 'user', content: 'Old lyric' },
+      { role: 'assistant', content: 'Old translation' }, { role: 'user', content: 'Current lyric' }],
+    tools: [{ type: 'web_search' }],
+  });
+  assert.deepEqual(JSON.parse(JSON.stringify(server.calls[0].content)), [
+    { role: 'system', content: '只输出译文。' }, { role: 'user', content: 'Current lyric' },
+  ]);
+});
 test('HTTP lyric batches use the real prompt and return the validated translation slots', async () => {
   const server = serverHarness();
   const invalid = await server.call({ lyricLines: [{ text: 'Original lyric.' }] });
@@ -437,8 +582,42 @@ test('HTTP lyric batches use the real prompt and return the validated translatio
   assert.equal(result.result.ok, true);
   assert.deepEqual(result.result.translations, ['测试译文']);
   assert.equal(result.result.body, undefined);
-  assert.match(server.calls[0].content[0].content, /Translate ALL 1 lines into Simplified Chinese/);
-  assert.match(server.calls[0].content[1].content, /1\. \[→Simplified Chinese\] Original lyric\./);
+  assert.deepEqual(server.calls[0].content, [
+    { role: 'system', content: '译成Simplified Chinese。只输出译文，保留行号。' },
+    { role: 'user', content: '1. Original lyric.' },
+  ]);
+});
+
+test('a streaming HTTP proxy flushes verified lines before its result and keeps upstream metadata private', async () => {
+  let upstream;
+  const body = new ReadableStream({ start(controller) { upstream = controller; } });
+  const encoder = new TextEncoder();
+  const server = serverHarness(() => ({ ...configuration, model: fast, builtin: true, revision: 716 }),
+    async () => new Response(body, { headers: sseHeaders }));
+  const lyricLines = [
+    { text: 'First line.', target: 'Simplified Chinese' },
+    { text: 'Second line.', target: 'Simplified Chinese' },
+  ];
+  const { res, finished } = server.start({ stream: true, lyricLines });
+  const first = new Promise(resolve => res.once('chunk', resolve));
+  try {
+    upstream.enqueue(encoder.encode(upstreamDelta({ content: '1. 第一行。\n' })));
+    await Promise.race([first, finished]);
+    assert.equal(res.headers['Content-Type'], 'text/event-stream; charset=utf-8');
+    assert.equal(res.writableEnded, false);
+    assert.deepEqual(JSON.parse(res.chunks[0].slice(6)), { type: 'line', index: 0, translation: '第一行。' });
+    upstream.enqueue(encoder.encode(upstreamDelta({ content: '2. 第二行。' }) + 'data: [DONE]\r\n\r\n'));
+    await finished;
+    assert.deepEqual(JSON.parse(res.chunks.at(-1).slice(6)), {
+      type: 'result', ok: true, status: 200, translations: ['第一行。', '第二行。'], revision: 716,
+    });
+    assert.ok(!res.chunks.join('').includes(configuration.apiKey));
+    assert.ok(!res.chunks.join('').includes(fast));
+  } finally {
+    res.destroyed = true;
+    res.emit('close');
+    await finished;
+  }
 });
 
 test('default service responses and errors omit upstream identity and credentials', async () => {

@@ -13,6 +13,14 @@ const appStart = appSource.indexOf('var LYRIC_LLM_TRANSLATE_STORE_KEY =');
 const appEnd = appSource.indexOf('// ---- 多行舞台行池', appStart);
 assert.ok(appStart > 0 && appEnd > appStart);
 const clientCode = appSource.slice(appStart, appEnd);
+const queueCode = [
+  ['async function readLocalLyricsFromFiles(', 'function ensureLocalLyricsForSong('],
+  ['function nextQueueIndexPreview(', '/**'],
+].map(([start, end]) => {
+  const offset = appSource.indexOf(start);
+  assert.ok(offset >= 0);
+  return appSource.slice(offset, appSource.indexOf(end, offset + start.length));
+}).join('\n');
 const reply = content => ({ ok: true, body: JSON.stringify({ choices: [{ message: { content } }] }) });
 async function settle() { for (let i = 0; i < 80; i++) await Promise.resolve(); }
 
@@ -52,18 +60,40 @@ function client(options = {}) {
     putLocalLyricCacheRecord: async record => {
       if (failPutsRemaining > 0) { failPutsRemaining -= 1; throw new Error('synthetic write failure'); }
       puts.push(JSON.parse(JSON.stringify(record)));
-      store[record.id] = JSON.parse(JSON.stringify(record));
+      assert.ok(record.localLyricTranslationPatch, 'translation writes are merge requests');
+      const saved = store[record.id] || { id: record.id };
+      saved.localLyricTranslations = {
+        v: 1, map: { ...saved.localLyricTranslations?.map, ...record.localLyricTranslationPatch },
+      };
+      store[record.id] = saved;
       return true;
     },
     fetch: (url, opts) => {
       const request = { url, ...opts, data: JSON.parse(opts.body) };
       requests.push(request);
+      if (options.fetch) return options.fetch(request, requests.length);
       const response = typeof options.reply === 'function' ? options.reply(request, requests.length) : options.reply || reply('1. A gentle breeze passes by.');
       return Promise.resolve({ status: response.status || 200, json: () => Promise.resolve(response) });
     }
   };
+  if (options.queue) {
+    Object.assign(scope, {
+      playQueue: options.queue, playMode: options.mode || 'loop', currentIdx: 0, stopAfterCurrentTrack: false,
+      currentLocalSong: options.queue[0], lyricSourceMode: 'original',
+      localAssetFileSignature: file => file?.name || '',
+      getCustomLyricEntry: song => song.custom || null,
+      preferredLyricSourceForSong: (song, timing) => song.customPreference || (song.custom && timing === 'fallback' ? 'custom' : 'original'),
+      currentLyricSong: () => scope.playQueue[scope.currentIdx] || null,
+      parseCustomLyricText: text => String(text || '').split('\n').filter(Boolean).map(text => ({ text })),
+      readLocalLyricText: async file => file.lyrics || '',
+      extractEmbeddedLyricsText: async file => file?.embedded || '',
+      canReadEmbeddedLyrics: song => Boolean(song.localFile?.embedded),
+      canReadTruncatableEmbeddedLyrics: () => false,
+      embeddedLyricSourceLabel: () => 'EMBEDDED',
+    });
+  }
   vm.createContext(scope);
-  vm.runInContext(clientCode, scope);
+  vm.runInContext(clientCode + (options.queue ? queueCode : ''), scope);
   scope.setLyricTranslateChip = text => chips.push(text);
   return {
     scope, timers, requests, chips, puts, store,
@@ -74,6 +104,13 @@ function client(options = {}) {
     },
     // 预加载门槛是异步的：首个 schedule 触发 DB 读回后 return，settle() 让它并回缓存再自调度。
     async schedule() { scope.scheduleLyricLlmTranslation(); await settle(); },
+    async play(index, lines) {
+      scope.currentIdx = index;
+      scope.currentLocalSong = scope.currentLyricSong();
+      scope.refreshQueueLyricTranslationOrder(scope.currentLocalSong);
+      scope.lyricsLines = lines.map(text => ({ text }));
+      await this.schedule();
+    },
     async finish() { await this.fire(60); if ([...timers.values()].some(t => t.ms === 250)) await this.fire(250); await settle(); }
   };
 }
@@ -145,7 +182,7 @@ test('automatic translation sends Japanese with kanji or half-width kana to Chin
   assert.equal(c.scope.lyricLineTranslateTarget(japanese[0]), 'French');
 });
 
-test('write path read-merges so it never clobbers existing lyric text or prior translations', async () => {
+test('translation writes send a merge request and preserve existing lyrics and translations', async () => {
   const prior = 'English\u0000旧的一行';
   const fresh = 'English\u0000微风轻轻吹过';
   const c = client({
@@ -156,7 +193,8 @@ test('write path read-merges so it never clobbers existing lyric text or prior t
   await c.fire(900);
   await c.finish();
   const rec = c.store['song-3'];
-  assert.equal(rec.localLyricText, '正文不能丢', '写按歌译文时先读回整条记录，不能覆盖正文');
+  assert.equal(rec.localLyricText, '正文不能丢', '写按歌译文时不能覆盖正文');
+  assert.ok(c.puts.every(write => !Object.hasOwn(write, 'localLyricText')));
   assert.equal(rec.localLyricTranslations.map[prior], 'An old line.', '既有译文必须保留');
   assert.equal(rec.localLyricTranslations.map[fresh], 'A gentle breeze passes by.', '新译文并入同一张表');
 });
@@ -184,7 +222,7 @@ test('source wires the per-song translation cache into schedule / run / persist 
   // 门槛必须以桌面 DB 为条件，浏览器/测试（无 window）走原路径。
   assert.ok(appSource.includes("typeof window !== 'undefined'"));
   // 全局缓存淘汰后复用按歌 map、写盘失败后有限次重排的接线必须在位。
-  assert.ok(/fillSongMap\[key\]/.test(appSource), '调度应在全局缓存缺失时查按歌 map');
+  assert.ok(/collectPendingLyricTranslations\(lyricsLines, fillSong, fillSongMap/.test(appSource), '调度应使用按歌 map');
   assert.ok(appSource.includes('SONG_LYRIC_TRANSLATION_WRITE_MAX_RETRIES'), '写盘失败应有有限次重排预算');
 });
 
@@ -248,4 +286,118 @@ test('replaying an evicted song reloads saved translations through the real sche
   assert.equal(c.scope.lyricsLines[0].translation, 'Cached breeze 0');
   assert.equal(c.requests.length, 0, 'A saved translation survives both memory evictions');
   assert.equal(c.puts.length, 0, 'Reading and evicting maps must leave SQLite intact');
+});
+
+function queueSong(key, lyrics) {
+  return {
+    type: 'local', localKey: key, localFile: { name: key + '.mp3' },
+    localLyricFile: lyrics ? { name: key + '.lrc', lyrics } : null,
+    localLyricLoaded: !lyrics,
+  };
+}
+
+function englishToChinese(request) {
+  return { ok: true, translations: request.data.lyricLines.map(line => '译文 ' + line.text) };
+}
+
+test('finishes the current lyrics then caches upcoming songs in actual playback order, one batch at a time', async () => {
+  const longLyrics = Array.from({ length: 85 }, (_, i) => 'Lyric ' + (i + 1));
+  const songs = [queueSong('current'), queueSong('next', longLyrics.join('\n')), queueSong('instrumental'), queueSong('last')];
+  songs[3].custom = { text: 'Custom lines.', updatedAt: 1 };
+  const c = client({ queue: songs, mode: 'shuffle', lines: ['Opening.'], reply: englishToChinese });
+  await c.schedule();
+  assert.equal(c.timers.size, 1);
+  await c.fire(900);
+  assert.equal(c.requests[0].data.lyricLines[0].text, 'Opening.');
+  assert.equal(c.requests[0].priority, 'auto');
+  await c.finish();
+
+  await c.fire(240);
+  for (let i = 0; i < Math.ceil(longLyrics.length / 6); i++) await c.fire(60);
+  assert.deepEqual(c.requests.slice(1).flatMap(request => request.data.lyricLines.map(line => line.text)), longLyrics);
+  assert.ok(c.requests.slice(1).every(request => request.priority === 'low' && request.data.lyricLines.length <= 6));
+  assert.equal(Object.keys(c.store.next.localLyricTranslations.map).length, 85);
+  assert.equal(songs[1].localLyricText, undefined);
+  assert.equal(songs[1].localLyricLoaded, false);
+  assert.equal(c.scope.lyricsLines[0].translation, '译文 Opening.');
+
+  await c.fire(240);
+  assert.equal(c.store.instrumental, undefined);
+  await c.fire(240);
+  assert.equal(c.requests.at(-1).data.lyricLines[0].text, 'Custom lines.');
+  await c.finish();
+  assert.equal(c.store.last.localLyricTranslations.map['Simplified Chinese\u0000Custom lines.'], '译文 Custom lines.');
+  const reopened = client({ lines: longLyrics, song: songs[1], store: c.store, ready: false });
+  await reopened.schedule();
+  assert.equal(reopened.requests.length, 0);
+  assert.equal(reopened.scope.lyricsLines.at(-1).translation, '译文 Lyric 85');
+});
+
+test('an in-flight prefetch becomes the playing song without restarting the request', async () => {
+  const upstream = Promise.withResolvers();
+  const c = client({
+    queue: [queueSong('instrumental'), queueSong('next', 'Incoming line.')],
+    lines: [],
+    fetch: () => upstream.promise,
+  });
+  await c.schedule();
+  await c.fire(240);
+  assert.equal(c.requests.length, 1);
+  await c.play(1, ['Incoming line.']);
+  assert.equal(c.requests[0].signal.aborted, false);
+  assert.ok(![...c.timers.values()].some(timer => timer.ms === 900));
+  upstream.resolve({ json: async () => englishToChinese(c.requests[0]) });
+  await settle();
+  assert.equal(c.scope.lyricsLines[0].translation, '译文 Incoming line.');
+  await c.finish();
+  assert.equal(c.requests.length, 1);
+});
+
+test('reordering and disabling cancel obsolete queue requests and reject late replies', async () => {
+  const pending = [];
+  const c = client({
+    queue: [queueSong('instrumental'), queueSong('old-next', 'Old next.'), queueSong('new-next', 'New next.')],
+    lines: [],
+    fetch: () => {
+      const response = Promise.withResolvers();
+      pending.push(response);
+      return response.promise;
+    },
+  });
+  await c.schedule();
+  await c.fire(240);
+  assert.equal(c.requests[0].data.lyricLines[0].text, 'Old next.');
+  c.scope.playQueue.splice(1, 2, c.scope.playQueue[2], c.scope.playQueue[1]);
+  c.scope.refreshQueueLyricTranslationOrder();
+  assert.equal(c.requests[0].signal.aborted, true);
+  pending[0].resolve({ json: async () => englishToChinese(c.requests[0]) });
+  await c.fire(240);
+  assert.equal(c.requests[1].data.lyricLines[0].text, 'New next.');
+  c.scope.fx.lyricTranslationMode = 'off';
+  await c.schedule();
+  pending[1].resolve({ json: async () => englishToChinese(c.requests[1]) });
+  await settle();
+  assert.equal(c.requests[1].signal.aborted, true);
+  assert.deepEqual(Object.keys(c.store), []);
+  assert.equal(c.timers.size, 0);
+});
+
+test('single-track repeat has no look-ahead and a source cooldown applies to the whole queue', async () => {
+  const c = client({
+    queue: [queueSong('current'), queueSong('next', 'Next.'), queueSong('last', 'Last.')],
+    lines: [],
+    mode: 'single',
+    reply: { ok: false, status: 429, retryAfterMs: 360_000, retryable: true },
+  });
+  await c.schedule();
+  assert.equal(c.timers.size, 0);
+  c.scope.playMode = 'loop';
+  c.scope.refreshQueueLyricTranslationOrder();
+  await c.fire(240);
+  await c.finish();
+  assert.equal(c.requests.length, 1);
+  assert.ok([...c.timers.values()].every(timer => timer.ms >= 350_000));
+  c.scope.refreshQueueLyricTranslationOrder();
+  assert.equal(c.timers.size, 1);
+  assert.ok([...c.timers.values()].every(timer => timer.ms >= 350_000));
 });

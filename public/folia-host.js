@@ -871,12 +871,15 @@
       case 'setVolume':
         if (!Number.isFinite(Number(params.volume))) fail('INVALID_VOLUME', '音量无效');
         call('setVolume', clamp(Number(params.volume), 0, 1), true); return getState();
-      case 'setMuted':
+      case 'setMuted': {
         if (typeof params.muted !== 'boolean') fail('INVALID_MUTED', '静音状态无效');
-        if (params.muted !== (number(global.targetVolume, 0) <= 0)) {
-          call('setVolume', params.muted ? 0 : clamp(number(global.lastNonZeroVolume, 0.7), Number.MIN_VALUE, 1), true);
+        var currentVolume = number(global.targetVolume, 0);
+        if (params.muted ? currentVolume > 0 : currentVolume <= 0 || global.audio?.muted) {
+          var restoredVolume = currentVolume > 0 ? currentVolume : clamp(number(global.lastNonZeroVolume, 0.7), Number.MIN_VALUE, 1);
+          call('setVolume', params.muted ? 0 : restoredVolume, true);
         }
         return getState();
+      }
       case 'setPlayMode':
         if (['loop', 'shuffle', 'single'].indexOf(params.mode) < 0) fail('INVALID_PLAY_MODE', '播放模式无效');
         call('setPlayMode', params.mode, { toast: false }); return getState();
