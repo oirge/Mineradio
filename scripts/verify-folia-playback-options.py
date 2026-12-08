@@ -100,6 +100,9 @@ with sync_playwright() as p:
         mute = child.get_by_test_id('local-volume-control').get_by_role('button')
         page.evaluate('setVolume(0.37, true)')
         expect(volume).to_have_value('0.37')
+        # The transport auto-hides while the pointer is away. Hover the seek bar to reveal it.
+        child.get_by_test_id('local-seek').hover()
+        expect(child.locator('body')).not_to_have_class(re.compile(r'\bmineradio-bar-hidden\b'))
         mute.click()
         expect(mute).to_have_attribute('aria-pressed', 'true')
         expect(volume).to_have_value('0')
