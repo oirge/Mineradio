@@ -2,17 +2,24 @@
 
 const { fetchWithSystemCertificateAuthorities } = require('./system-certificate-authorities');
 const { createHash } = require('node:crypto');
-const { parseLines, normalizeLine } = require('../public/lyric-translation-result');
+const { parseLines, parseNumberedLine, normalizeLine, createSseParser } = require('../public/lyric-translation-result');
 
 const TRANSLATION_RESPONSE_MAX_BYTES = 400000;
 const TRANSLATION_TIMEOUT_MS = 100000;
 const TRANSLATION_BATCH_TIMEOUT_MS = 210000;
+const FAST_LYRIC_MODEL = 'Web/grok-chat-fast';
+const FAST_LYRIC_CATALOG_ALIAS = 'grok-chat-fast';
+const BACKUP_LYRIC_MODEL = 'grok-4.7-chat';
+const LYRIC_MODEL_PROBE_TIMEOUT_MS = 1500;
+const MODEL_CATALOG_TTL_MS = 10 * 60 * 1000;
+const FAILED_MODEL_PROBE_TTL_MS = 60 * 1000;
 const MAX_REMEMBERED_SOURCES = 16;
 const RECENT_ATTEMPTS_TTL_MS = 120000;
 const MAX_RECENT_ATTEMPTS = 64;
 const MULTIPLE_RATE_LIMIT_BACKOFF_MS = 5000;
 const workingModels = new Map();
 const recentModelAttempts = new Map();
+const lyricModelCatalogs = new Map();
 
 function rememberForSource(store, key, value) {
   store.delete(key);
@@ -39,7 +46,7 @@ function redactTranslationMessage(value, configuration, code) {
   if (configuration && configuration.apiKey) message = message.split(configuration.apiKey).join('[REDACTED]');
   return message.replace(/https?:\/\/[^\s"'<>]+/gi, '[接口地址]').slice(0, 240);
 }
-async function readBoundedTranslationResponse(response, controller, signal = controller.signal) {
+async function readBoundedTranslationResponse(response, controller, signal = controller.signal, onChunk) {
   const declared = Number(response.headers && response.headers.get('content-length'));
   if (declared > TRANSLATION_RESPONSE_MAX_BYTES) {
     controller.abort();
@@ -63,11 +70,46 @@ async function readBoundedTranslationResponse(response, controller, signal = con
         void reader.cancel().catch(() => {});
         throw translationError('UPSTREAM_RESPONSE_TOO_LARGE', '翻译服务响应过大', 502, false);
       }
-      text += decoder.decode(result.value, { stream: true });
+      const chunk = decoder.decode(result.value, { stream: true });
+      if (!onChunk) text += chunk;
+      else if (onChunk(chunk) === false) { cancel(); return ''; }
     }
+    if (onChunk) { onChunk(decoder.decode()); return ''; }
     return text + decoder.decode();
+  } catch (error) {
+    cancel();
+    throw error;
   } finally { signal.removeEventListener('abort', cancel); reader.releaseLock(); }
 }
+
+async function readStreamedTranslation(response, controller, onDelta) {
+  let content = '', completed = false, truncated = false;
+  const parser = createSseParser(frame => {
+    if (frame.trim() === '[DONE]') { completed = true; return false; }
+    const packet = JSON.parse(frame);
+    if (packet?.error) throw translationError('UPSTREAM_INVALID_RESPONSE', '翻译服务中断了流式回复');
+    const choice = Array.isArray(packet?.choices) && packet.choices.find(item => item && (item.index == null || item.index === 0));
+    if (choice?.finish_reason) {
+      completed = true;
+      truncated ||= choice.finish_reason !== 'stop';
+    }
+    const delta = choice?.delta?.content;
+    if (typeof delta === 'string' && delta) {
+      content += delta;
+      if (onDelta?.(delta, response.status) === false) {
+        completed = true;
+        return false;
+      }
+    }
+    return !completed;
+  });
+  await readBoundedTranslationResponse(response, controller, controller.signal, chunk => parser.push(chunk));
+  parser.finish();
+  // A dropped connection or a length cutoff may leave the last numbered line incomplete.
+  if (!completed || truncated) content = content.slice(0, content.lastIndexOf('\n') + 1);
+  return { choices: [{ message: { content } }] };
+}
+
 async function requestTranslationModel(configuration, messages, options = {}) {
   if (!configuration || !configuration.enabled || !configuration.endpoint || !configuration.model || configuration.keyUnavailable) {
     throw translationError('NOT_CONFIGURED', '请先在设置中配置并启用自己的翻译源', 400, false);
@@ -80,16 +122,31 @@ async function requestTranslationModel(configuration, messages, options = {}) {
   }
   const timer = setTimeout(cancel, options.timeoutMs || TRANSLATION_TIMEOUT_MS);
   try {
-    const headers = { 'Content-Type': 'application/json', Accept: 'application/json' };
+    const headers = { 'Content-Type': 'application/json', Accept: options.stream ? 'text/event-stream, application/json' : 'application/json' };
     if (configuration.apiKey) headers.Authorization = 'Bearer ' + configuration.apiKey;
     const response = await (options.fetch || fetchWithSystemCertificateAuthorities)(configuration.endpoint, {
       method: 'POST', headers, redirect: 'error', signal: controller.signal,
-      body: JSON.stringify({ model: configuration.model, ...(options.omitTemperature ? {} : { temperature: options.temperature == null ? .1 : options.temperature }), messages, stream: false }),
+      body: JSON.stringify({
+        model: configuration.model,
+        messages,
+        stream: !!options.stream,
+        ...(options.omitTemperature ? {} : { temperature: options.temperature == null ? .1 : options.temperature }),
+        ...(options.stream && configuration.model === BACKUP_LYRIC_MODEL ? { reasoning_effort: 'low' } : {}),
+      }),
     });
-    const text = await readBoundedTranslationResponse(response, controller);
-    let data;
-    try { data = JSON.parse(text); } catch (_) {
-      if (response.ok) throw translationError('UPSTREAM_INVALID_RESPONSE', '翻译服务返回格式异常', 502, true);
+    let text, data;
+    if (response.ok && /^text\/event-stream(?:\s*;|$)/i.test(response.headers.get('content-type') || '')) {
+      try { data = await readStreamedTranslation(response, controller, options.onDelta); }
+      catch (error) {
+        if (!(error instanceof SyntaxError)) throw error;
+        throw translationError('UPSTREAM_INVALID_RESPONSE', '翻译服务返回格式异常');
+      }
+      text = JSON.stringify(data);
+    } else {
+      text = await readBoundedTranslationResponse(response, controller);
+      try { data = JSON.parse(text); } catch (_) {
+        if (response.ok) throw translationError('UPSTREAM_INVALID_RESPONSE', '翻译服务返回格式异常', 502, true);
+      }
     }
     if (!response.ok || data && data.error) {
       const status = response.ok ? 502 : response.status;
@@ -113,22 +170,29 @@ async function requestTranslationModel(configuration, messages, options = {}) {
     if (options.signal) options.signal.removeEventListener('abort', cancel);
   }
 }
-async function discoverTranslationModels(configuration, fetch, parentSignal) {
+async function discoverTranslationModels(configuration, fetch, parentSignal, { timeoutMs, lyricAliases } = {}) {
   const controller = new AbortController();
   const signal = AbortSignal.any([parentSignal, controller.signal]);
   const url = new URL(configuration.endpoint);
   url.pathname = url.pathname.replace(/\/chat\/completions\/?$/, '/models');
   const headers = { Accept: 'application/json' };
   if (configuration.apiKey) headers.Authorization = 'Bearer ' + configuration.apiKey;
-  const timer = setTimeout(() => controller.abort(), TRANSLATION_TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), timeoutMs ?? TRANSLATION_TIMEOUT_MS);
   try {
     const response = await fetch(url.toString(), { method: 'GET', headers, redirect: 'error', signal });
     const text = await readBoundedTranslationResponse(response, controller, signal);
     if (!response.ok) throw translationError('UPSTREAM_HTTP_' + response.status, '无法获取翻译模型列表', response.status,
       response.status === 429 || response.status >= 500, readRetryAfterMs(response));
     const data = JSON.parse(text);
-    return (Array.isArray(data?.data) ? data.data : []).map(entry => entry?.id).filter(model =>
+    const entries = Array.isArray(data?.data) ? data.data : [];
+    const models = entries.filter(entry => entry?.enabled !== false).map(entry => entry?.id).filter(model =>
       typeof model === 'string' && model.trim() && model.length <= 200 && !/[\x00-\x1f\x7f]/.test(model));
+    // The Web route also accepts requests when the catalog only lists its unprefixed alias.
+    if (lyricAliases && models.includes(FAST_LYRIC_CATALOG_ALIAS)
+        && !entries.some(entry => entry?.id === FAST_LYRIC_MODEL && entry.enabled === false)) {
+      models.push(FAST_LYRIC_MODEL);
+    }
+    return models;
   } catch (error) {
     if (error.name === 'AbortError') throw translationError('UPSTREAM_TIMEOUT', '获取翻译模型列表超时');
     throw error;
@@ -157,8 +221,7 @@ async function requestTranslation(configuration, messages, options = {}) {
     configuration.model, preferredModel, configuration.revision, !!configuration.builtin])).digest('hex');
   const cached = workingModels.get(cacheKey);
   const cachedModel = cached?.expires > Date.now() ? cached.model : null;
-  const preferred = [...new Set([preferredModel, cachedModel, configuration.model].filter(Boolean))];
-  const startingModels = new Set(preferred);
+  const configured = [...new Set([preferredModel, cachedModel, configuration.model].filter(Boolean))];
   const recent = recentModelAttempts.get(cacheKey);
   const previousAttempts = recent?.expires > Date.now() ? recent.models : [];
   const attemptOrder = new Map(previousAttempts.map((model, index) => [model, index]));
@@ -178,15 +241,36 @@ async function requestTranslation(configuration, messages, options = {}) {
     backoffError = error;
   }
 
-  const findModels = () => discoverTranslationModels(configuration, options.fetch || fetchWithSystemCertificateAuthorities, controller.signal)
-    .then(models => [...new Set(models)].filter(model => !startingModels.has(model))
-      .sort((a, b) => (attemptOrder.get(a) ?? -1) - (attemptOrder.get(b) ?? -1)))
-    .catch(error => {
+  async function findModels(probe = false) {
+    const saved = lyrics && lyricModelCatalogs.get(cacheKey);
+    if (saved?.expires > Date.now() && (saved.models || probe)) return saved.models || [];
+    try {
+      const models = [...new Set(await discoverTranslationModels(configuration,
+        options.fetch || fetchWithSystemCertificateAuthorities, controller.signal, {
+          timeoutMs: probe ? LYRIC_MODEL_PROBE_TIMEOUT_MS : Math.min(timeoutMs, TRANSLATION_TIMEOUT_MS),
+          lyricAliases: !!lyrics,
+        }))];
+      if (lyrics && !controller.signal.aborted) {
+        rememberForSource(lyricModelCatalogs, cacheKey, { models, expires: Date.now() + MODEL_CATALOG_TTL_MS });
+      }
+      return models;
+    } catch (error) {
       discoveryError = error.code && /^UPSTREAM_/.test(error.code) ? error
         : translationError('UPSTREAM_INVALID_RESPONSE', '无法获取翻译模型列表', 502, true);
-      observeBackoff(discoveryError);
+      if (!probe) observeBackoff(discoveryError);
+      if (probe && !controller.signal.aborted) {
+        rememberForSource(lyricModelCatalogs, cacheKey, { models: null, expires: Date.now() + FAILED_MODEL_PROBE_TTL_MS });
+      }
       return [];
-    });
+    }
+  }
+
+  function prioritizeLyricModels(models) {
+    if (!lyrics) return models;
+    if (models.includes(FAST_LYRIC_MODEL)) return [...new Set([FAST_LYRIC_MODEL, BACKUP_LYRIC_MODEL, ...models])];
+    if (models.includes(BACKUP_LYRIC_MODEL)) return [BACKUP_LYRIC_MODEL, ...models.filter(model => model !== BACKUP_LYRIC_MODEL)];
+    return models;
+  }
 
   function selectionError() {
     if (fatalError) return fatalError;
@@ -198,39 +282,55 @@ async function requestTranslation(configuration, messages, options = {}) {
     return lastError || discoveryError || translationError('UPSTREAM_NO_AVAILABLE_MODEL', '接口没有可用于翻译的模型，请检查模型权限或稍后重试', 502, true);
   }
 
+  function rememberTranslation(index, line, status) {
+    if (!line || collected[index] || controller.signal.aborted) return;
+    collected[index] = line;
+    partialStatus = status;
+    options.onLine?.(index, line);
+  }
+
   function acceptModelReply(model, result) {
     if (!lyrics) return { model, result };
     const content = result.data.choices[0].message.content;
     const translations = parseLines(content, lyrics.length).map((line, index) => normalizeLine(line, lyrics[index]));
-    if (translations.every(Boolean)) return { model, result: { status: result.status, translations } };
-    translations.forEach((line, index) => {
-      if (!collected[index] && line) collected[index] = line;
-    });
-    if (translations.some(Boolean)) partialStatus = result.status;
-    if (collected.every(Boolean)) return { model: null, result: { status: result.status, translations: collected } };
+    translations.forEach((line, index) => rememberTranslation(index, line, result.status));
+    if (collected.every(Boolean)) return { model: translations.every(Boolean) ? model : null, result: { status: result.status, translations: collected } };
     throw translationError('INVALID_TRANSLATION', '译文为空、重复原文或语言不匹配', 502, true);
   }
 
   async function tryModel(model) {
     attempted.add(model);
     const candidate = { ...configuration, model };
+    let pendingLine = '';
     const attempt = {
       ...options,
       signal: controller.signal,
       timeoutMs: Math.min(timeoutMs, TRANSLATION_TIMEOUT_MS),
+      stream: !!lyrics,
+      omitTemperature: !!lyrics && (model === FAST_LYRIC_MODEL || model === BACKUP_LYRIC_MODEL),
+      onDelta: lyrics && ((delta, status) => {
+        const rows = (pendingLine + delta).split('\n');
+        pendingLine = rows.pop();
+        for (const row of rows) {
+          const line = parseNumberedLine(row);
+          if (line && lyrics[line.index]) rememberTranslation(line.index, normalizeLine(line.text, lyrics[line.index]), status);
+        }
+        return !collected.every(Boolean);
+      }),
     };
     try {
       let result;
       try {
         result = await requestTranslationModel(candidate, messages, attempt);
       } catch (error) {
-        if (!['UPSTREAM_HTTP_400', 'UPSTREAM_HTTP_422'].includes(error.code)) throw error;
+        if (attempt.omitTemperature || !['UPSTREAM_HTTP_400', 'UPSTREAM_HTTP_422'].includes(error.code)) throw error;
         if (controller.signal.aborted || backoffUntil > Date.now()) return null;
         result = await requestTranslationModel(candidate, messages, { ...attempt, omitTemperature: true });
       }
       if (!controller.signal.aborted) return acceptModelReply(model, result);
     } catch (error) {
       if (controller.signal.aborted) return null;
+      if (collected?.every(Boolean)) return { model: null, result: { status: partialStatus, translations: collected } };
       const temporaryThrottle = error.status === 429 || (error.status === 503 && error.retryAfterMs > 0);
       if (!temporaryThrottle && model === cached?.model && workingModels.get(cacheKey) === cached) workingModels.delete(cacheKey);
       lastError = error;
@@ -244,12 +344,20 @@ async function requestTranslation(configuration, messages, options = {}) {
   }
 
   async function tryModels() {
+    if (controller.signal.aborted) throw selectionError();
+    // Only prioritize models known to the active source. The short, cached catalog check leaves an explicit model usable when /models is unavailable.
+    const shouldProbe = lyrics && configured.length && !configured.includes(FAST_LYRIC_MODEL);
+    const preferred = prioritizeLyricModels(shouldProbe
+      ? [...new Set([...configured, ...(await findModels(true)).filter(model => model === FAST_LYRIC_MODEL || model === BACKUP_LYRIC_MODEL)])]
+      : configured);
+    const startingModels = new Set(preferred);
     const candidates = preferred.filter(model => !attemptOrder.has(model));
     let discovered = false;
     while (!controller.signal.aborted && backoffUntil <= Date.now()) {
       if (!candidates.length && !discovered) {
         discovered = true;
-        const models = await findModels();
+        const models = prioritizeLyricModels(await findModels()).filter(model => !startingModels.has(model))
+          .sort((a, b) => (attemptOrder.get(a) ?? -1) - (attemptOrder.get(b) ?? -1));
         if (controller.signal.aborted || backoffUntil > Date.now()) break;
         candidates.push(...models.filter(model => !attemptOrder.has(model)),
           ...preferred.filter(model => attemptOrder.has(model)),

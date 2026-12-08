@@ -39,7 +39,11 @@ function cacheClient(options = {}) {
       const snapshot = clone(record);
       writes.push(snapshot);
       if (options.put) await options.put(record);
-      store[record.id] = snapshot;
+      const saved = store[record.id] || { id: record.id };
+      saved.localLyricTranslations = {
+        v: 1, map: { ...saved.localLyricTranslations?.map, ...snapshot.localLyricTranslationPatch },
+      };
+      store[record.id] = saved;
       return true;
     }
   };
@@ -144,6 +148,7 @@ test('new translations arriving during a write remain pending and serialize afte
   assert.equal(c.store.song.localLyricTranslations.map['English\0second'], undefined);
   await c.fire();
   assert.equal(c.writes.length, 2);
+  assert.deepEqual(Object.keys(c.writes[1].localLyricTranslationPatch), ['English\0second']);
   assert.equal(c.store.song.localLyricTranslations.map['English\0first'], 'First translation');
   assert.equal(c.store.song.localLyricTranslations.map['English\0second'], 'Second translation');
 });
