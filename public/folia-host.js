@@ -5,10 +5,32 @@
   var MODE_KEY = 'mineradio-player-interface-v1';
   var VISUALS_KEY = 'mineradio-folia-local-visuals-v1';
   var audioSettings = global.MineradioFoliaAudioSettings && global.MineradioFoliaAudioSettings.create(global);
-  var videoExport = global.MineradioVideoExport && global.MineradioVideoExport.create(global, {
-    getState: getState, getLyrics: getLyrics, getLyricsSignature: lyricsSignature, getAnalysis: getAnalysis, emit: event
-  });
-  global.MineradioVideoExportSession = videoExport;
+  var videoExport = null;
+  var videoExportInitPromise = null;
+  function createVideoExportInstance() {
+    if (videoExport) return videoExport;
+    if (!global.MineradioVideoExport) return null;
+    videoExport = global.MineradioVideoExport.create(global, {
+      getState: getState, getLyrics: getLyrics, getLyricsSignature: lyricsSignature, getAnalysis: getAnalysis, emit: event
+    });
+    global.MineradioVideoExportSession = videoExport;
+    return videoExport;
+  }
+  async function ensureVideoExport() {
+    if (videoExport) return videoExport;
+    var immediate = createVideoExportInstance();
+    if (immediate) return immediate;
+    var loader = global.MineradioLazyLoader && typeof global.MineradioLazyLoader.loadVideoExport === 'function'
+      ? global.MineradioLazyLoader.loadVideoExport : null;
+    if (!loader) return null;
+    if (!videoExportInitPromise) {
+      videoExportInitPromise = Promise.resolve().then(function () { return loader(); })
+        .then(function () { return createVideoExportInstance(); })
+        .catch(function () { videoExportInitPromise = null; return null; });
+    }
+    return videoExportInitPromise;
+  }
+  createVideoExportInstance();
   var active = false, frame = null, ready = false, loadFailed = false;
   var tickTimer = 0, audioTimer = 0, loadTimer = 0;
   var libraryRevision = 1, queueRevision = 1, lyricsRevision = 1, favoritesRevision = 1;
@@ -760,10 +782,15 @@
   async function handle(method, params) {
     var song, index, source;
     switch (method) {
-      case 'getVideoExportState': return videoExport ? videoExport.getState() : { supported: false, status: 'idle', progress: 0, elapsed: 0 };
-      case 'startVideoExport':
-        if (!videoExport) fail('EXPORT_UNAVAILABLE', '当前环境不支持视频导出');
-        return videoExport.start(params);
+      case 'getVideoExportState': {
+        var exportStateSession = await ensureVideoExport();
+        return exportStateSession ? exportStateSession.getState() : { supported: false, status: 'idle', progress: 0, elapsed: 0 };
+      }
+      case 'startVideoExport': {
+        var exportStartSession = await ensureVideoExport();
+        if (!exportStartSession) fail('EXPORT_UNAVAILABLE', '当前环境不支持视频导出');
+        return exportStartSession.start(params);
+      }
       case 'stopVideoExport': return videoExport ? videoExport.stop() : { supported: false, status: 'idle', progress: 0, elapsed: 0 };
       case 'cancelVideoExport': return videoExport ? videoExport.cancel() : { supported: false, status: 'idle', progress: 0, elapsed: 0 };
       case 'getState': return getState();

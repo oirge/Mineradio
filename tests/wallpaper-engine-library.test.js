@@ -104,10 +104,12 @@ test('桌面壳与主界面接入 Wallpaper Engine 入口', () => {
   assert.match(preloadSource, /listWallpaperEngineProjects/);
   assert.match(preloadSource, /startWallpaperEngineScene/);
   assert.match(preloadSource, /onWallpaperEngineHostBoundsChanged/);
+  const loader = fs.readFileSync(path.join(root, 'public', 'lazy-feature-loader.js'), 'utf8');
   assert.match(html, /id="wallpaper-engine-layer"/);
   assert.match(html, /id="wallpaper-engine-modal"/);
   assert.match(html, /id="wallpaper-engine-toggle-btn"/);
-  assert.match(html, /wallpaper-engine\.js/);
+  assert.match(html, /lazy-feature-loader\.js/);
+  assert.match(loader, /wallpaper-engine\.js/);
   assert.match(html, /wallpaper-engine\.css/);
   assert.match(renderer, /function applyWallpaperEngineBackground/);
   assert.match(renderer, /WALLPAPER_ENGINE_ENABLED_STORE_KEY/);
