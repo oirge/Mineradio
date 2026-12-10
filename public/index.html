@@ -1506,14 +1506,12 @@ if (document.documentElement.classList.contains('folia-mode-preload')) {
 <script src="windowed-list.js"></script>
 <script src="app.js"></script>
 <script src="song-moments.js"></script>
-<script src="playlist-m3u.js"></script>
-<script src="playlist-exchange.js"></script>
 <script src="settings-glass.js" defer></script>
 <script src="silence-skipper.js"></script>
 <script src="local-insights.js"></script>
-<script src="wallpaper-engine.js"></script>
 <script src="folia-audio-settings.js"></script>
-<script src="video-export.js"></script>
+<!-- 可选扩展（M3U 歌单交换、Wallpaper Engine、视频导出）改为首次使用或已有保存状态时按需加载，减少启动阻塞。 -->
+<script src="lazy-feature-loader.js"></script>
 <script src="folia-host.js"></script>
 </body>
 </html>
