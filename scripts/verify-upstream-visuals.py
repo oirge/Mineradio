@@ -22,8 +22,8 @@ if os.environ.get('MINERADIO_UI_DIAGNOSTICS'):
 files = []
 ttml = '''<tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata"><body><div>
 <p begin="0s" end="12s"><span begin="1s" end="11s"><span>Main</span> lyric</span>
-<span ttm:role="x-translation">主句翻译</span><span ttm:role="x-roman">Main roman</span>
-<span ttm:role="x-bg" begin="1s" end="11s"><span begin="1s" end="11s">Harmony voice</span></span></p>
+<span ttm:role="x-translation">主句</span><span ttm:role="x-translation">/</span><span ttm:role="x-translation">翻译</span><span ttm:role="x-roman">Main roman</span>
+<span ttm:role="x-bg" begin="1s" end="11s"><span begin="1s" end="11s">Harmony voice</span><span ttm:role="x-translation">//</span></span></p>
 </div></body></tt>'''
 for name in ['Visual-A', 'Visual-B']:
     audio = OUT / (name + '.wav')
@@ -66,9 +66,10 @@ with sync_playwright() as p:
         page.evaluate('audio.pause(); audio.currentTime = 3')
         page.wait_for_function('lyricsLines[0]?.backgroundVocals?.length === 1')
         rich = page.evaluate('lyricsLines[0]')
-        assert rich['text'] == 'Main lyric' and rich['translation'] == '主句翻译'
+        assert rich['text'] == 'Main lyric' and rich['translation'] == '主句/翻译'
         assert [(word['text'], word['t'], word['d']) for word in rich['words']] == [('Main ', 1, 5), ('lyric', 6, 5)]
         assert rich['backgroundVocals'][0]['text'] == 'Harmony voice'
+        assert rich['backgroundVocals'][0]['translation'] == ''
         done('TTML main, translation, romanization and harmony remain separate')
         page.locator('#folia-floating-switch').click()
         frame = page.frame_locator('#folia-frame')

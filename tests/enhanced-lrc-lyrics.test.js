@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const MineradioLyricTranslationResult = require('../public/lyric-translation-result');
 
 /**
  * 截取生产歌词解析器的真实实现。
@@ -26,7 +27,7 @@ function createLyricParser() {
   /** @returns {boolean} 测试歌词均不是无歌词占位。 */
   function isNoLyricText(text) { return !String(text || '').trim(); }
 
-  const context = { Array, Math, Number, Object, String, isFinite, isNoLyricText };
+  const context = { Array, Math, Number, Object, String, isFinite, isNoLyricText, MineradioLyricTranslationResult };
   vm.runInNewContext(
     readLyricParserSource()
       + '\nthis.parseLyricText = parseLyricText;'
@@ -87,6 +88,20 @@ function testPlainAndBilingualLrcCompatibility() {
 
 test('Enhanced LRC 转换为干净正文和逐字时间轴', testEnhancedLrcWordTiming);
 test('普通 LRC 保留时间戳并将双语歌词拆成原文和译文', testPlainAndBilingualLrcCompatibility);
+
+test('同时间戳的斜线占位不占用原文或译文的位置', () => {
+  const parser = createLyricParser();
+  const original = '[00:01.00]<00:01.00>你/<00:01.35>我\n[00:04.00]下一行';
+  const expected = parser.parseLyricText(original);
+  const lines = parser.parseLyricText('[00:01.00]<00:01.00>/<00:01.10>/\n' + original
+    + '\n[00:01.00]／ ／\n[00:01.00]You / me\n[00:04.00]//');
+
+  assert.equal(lines.length, 2);
+  const { translation, ...first } = lines[0];
+  assert.equal(translation, 'You / me');
+  assert.deepEqual(first, { ...expected[0] });
+  assert.deepEqual(lines[1], expected[1]);
+});
 
 test('same-time translation does not alter the original Enhanced LRC timeline', () => {
   const parser = createLyricParser();

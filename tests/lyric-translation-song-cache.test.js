@@ -143,6 +143,41 @@ test('translating a local song persists localLyricTranslations to the per-song s
   assert.equal(rec.localLyricTranslations.map[key], 'A gentle breeze passes by.');
 });
 
+test('slash placeholders on screen and in both caches are retranslated while valid bilingual lines survive replay', async () => {
+  const lines = ['繁星落在湖面', '随我同行', 'Moonrise.'];
+  const starKey = 'English\u0000' + lines[0];
+  const walkKey = 'English\u0000' + lines[1];
+  const moonKey = 'Simplified Chinese\u0000' + lines[2];
+  const translations = ['Stars fall upon the lake.', 'Walk with me.', '月亮升起。'];
+  const saved = { [starKey]: '//', [walkKey]: '//', [moonKey]: translations[2] };
+  const c = client({
+    lines,
+    cache: { [starKey]: ' // ' },
+    store: { 'song-1': { id: 'song-1', localLyricTranslations: { v: 1, map: saved } } },
+    reply: { ok: true, translations: translations.slice(0, 2) },
+  });
+  c.scope.lyricsLines[0].translation = '//';
+  c.scope.lyricsLines[0].translationSource = 'llm';
+  c.scope.lyricsLines[2].translation = translations[2];
+  let redraws = 0;
+  c.scope.bumpStageLyricRows = () => { redraws++; };
+  await c.schedule();
+  assert.deepEqual(c.scope.lyricsLines.map(line => line.translation), [undefined, undefined, translations[2]]);
+  assert.ok(redraws > 0, 'removing the visible placeholder redraws the subtitles before the request');
+  await c.fire(900);
+  await c.finish();
+  assert.deepEqual(c.requests.map(request => request.data.lyricLines), [lines.slice(0, 2).map(text => ({ text, target: 'English' }))]);
+  assert.deepEqual(c.scope.lyricsLines.map(line => line.translation), translations);
+  assert.equal(c.scope.readLyricLlmTranslateCache()[starKey], translations[0]);
+  assert.equal(c.store['song-1'].localLyricTranslations.map[walkKey], translations[1]);
+
+  const replay = client({ lines, store: c.store, ready: false });
+  await replay.schedule();
+  assert.deepEqual(replay.scope.lyricsLines.map(line => line.translation), translations);
+  assert.equal(replay.requests.length, 0);
+  assert.equal(replay.timers.size, 0);
+});
+
 test('long lyrics with the same prefix get independent translations and ignore legacy truncated entries', async () => {
   const target = 'Simplified Chinese';
   const prefix = 'The same long opening. '.repeat(55);
@@ -299,6 +334,27 @@ function queueSong(key, lyrics) {
 function englishToChinese(request) {
   return { ok: true, translations: request.data.lyricLines.map(line => '译文 ' + line.text) };
 }
+
+test('queue prefetch replaces a cached slash placeholder and reuses the next song’s valid translation', async () => {
+  const lines = ['远处的流星', 'Stay awhile.'];
+  const starKey = 'English\u0000' + lines[0];
+  const stayKey = 'Simplified Chinese\u0000' + lines[1];
+  const english = 'A distant shooting star.';
+  const chinese = '多留一会儿。';
+  const c = client({
+    queue: [queueSong('current'), queueSong('next', lines.join('\n'))], lines: [],
+    store: { next: { id: 'next', localLyricTranslations: { v: 1, map: { [starKey]: '//', [stayKey]: chinese } } } },
+    reply: { ok: true, translations: [english] },
+  });
+  await c.schedule();
+  await c.fire(240);
+  assert.deepEqual(c.requests.map(request => request.data.lyricLines), [[{ text: lines[0], target: 'English' }]]);
+  await c.finish();
+  assert.deepEqual(c.store.next.localLyricTranslations.map, { [starKey]: english, [stayKey]: chinese });
+  await c.play(1, lines);
+  assert.deepEqual(c.scope.lyricsLines.map(line => line.translation), [english, chinese]);
+  assert.equal(c.requests.length, 1);
+});
 
 test('finishes the current lyrics then caches upcoming songs in actual playback order, one batch at a time', async () => {
   const longLyrics = Array.from({ length: 85 }, (_, i) => 'Lyric ' + (i + 1));
