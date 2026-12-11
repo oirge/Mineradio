@@ -379,6 +379,29 @@ test('partially correct replies can fill separate lines without shifting their p
   });
   assert.deepEqual(result.translations, ['第一行。', '第二行。', '第三行。']);
 });
+for (const [format, revision] of [['SSE', 718], ['JSON', 719]]) {
+  test(`${format} slash placeholders in Chinese-to-English lyrics leave the line open for another model`, async () => {
+    const lyricLines = [
+      { text: '随我同行', target: 'English' },
+      { text: '日夜交替', target: 'English' },
+    ];
+    const models = [], published = [];
+    const result = await requestTranslation({ ...configuration, model: fast, revision }, buildMessages(lyricLines), {
+      lyricLines, onLine: (index, text) => published.push([index, text]),
+      fetch: async (_url, request) => {
+        const { model } = JSON.parse(request.body);
+        models.push(model);
+        if (model === backup) return response('1. Walk with me.\n2. Another translation.');
+        const content = '1. //\n2. Night / day.\n';
+        return format === 'JSON' ? response(content)
+          : new Response(upstreamDelta({ content }) + 'data: [DONE]\r\n\r\n', { headers: sseHeaders });
+      },
+    });
+    assert.deepEqual(result.translations, ['Walk with me.', 'Night / day.']);
+    assert.deepEqual(published, [[1, 'Night / day.'], [0, 'Walk with me.']]);
+    assert.deepEqual(models, [fast, backup]);
+  });
+}
 test('Chinese translation rejects Japanese with kanji and retries with another model', async () => {
   const config = { ...configuration, revision: 111 };
   const lyricLines = [{ text: 'Flowers under the night sky.', target: 'Simplified Chinese' }];

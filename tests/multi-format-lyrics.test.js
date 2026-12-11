@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const zlib = require('node:zlib');
+const MineradioLyricTranslationResult = require('../public/lyric-translation-result');
 
 const APP_PATH = path.join(__dirname, '..', 'public', 'app.js');
 
@@ -29,7 +30,7 @@ function createLyricParsers() {
   /** @returns {boolean} 测试文本均不是无歌词占位。 */
   function isNoLyricText(text) { return !String(text || '').trim(); }
 
-  const context = { Array, Math, Number, Object, String, RegExp, isFinite, isNoLyricText };
+  const context = { Array, Math, Number, Object, String, RegExp, isFinite, isNoLyricText, MineradioLyricTranslationResult };
   vm.runInNewContext(
     readLyricParserSource()
       + '\nthis.parseTimedLyricText = parseTimedLyricText;'
@@ -286,7 +287,7 @@ test('本地歌词入口把新格式转换成 local- 来源标记', () => {
   /** @returns {boolean} 测试歌词均不是无歌词占位。 */
   function isNoLyricText(text) { return !String(text || '').trim(); }
 
-  const context = { Array, Math, Number, Object, String, RegExp, audio: null, isFinite, isNoLyricText };
+  const context = { Array, Math, Number, Object, String, RegExp, audio: null, isFinite, isNoLyricText, MineradioLyricTranslationResult };
   vm.runInNewContext(
     source.slice(cloneStart, cloneEnd)
       + source.slice(customStart, customEnd)

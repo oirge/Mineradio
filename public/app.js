@@ -2146,7 +2146,7 @@ var smoothWheelScrollBound = false;
 var coverProcessToken = 0, aiDepthPipeline = null, aiDepthReady = false, aiDepthBusy = false, aiDepthFailUntil = 0;
 var coverDepthCache = Object.create(null), coverDepthCacheKeys = [], coverDepthCacheKeysHead = 0;
 var aiDepthLastRunAt = 0, aiDepthMinGapMs = 18000;
-var APP_VERSION = '2.9.3';
+var APP_VERSION = '2.9.4';
 var updatePreviewState = {
   visible: true,
   open: false,
@@ -11647,7 +11647,7 @@ function readLyricLlmTranslateCache() {
   try { cache = JSON.parse(localStorage.getItem(LYRIC_LLM_TRANSLATE_STORE_KEY) || '{}'); } catch (e) {}
   if (!cache || typeof cache !== 'object' || Array.isArray(cache)) cache = {};
   Object.keys(cache).forEach(function (key) {
-    if (key.length === 140 || typeof cache[key] !== 'string' || !cache[key].trim()) {
+    if (key.length === 140 || !MineradioLyricTranslationResult.hasTranslationText(cache[key])) {
       delete cache[key];
       lyricLlmTranslateState.cacheDirty = true;
     }
@@ -11761,7 +11761,7 @@ async function loadSongLyricTranslations(song) {
         var cache = readLyricLlmTranslateCache();
         Object.keys(stored).forEach(function (lineKey) {
           var value = stored[lineKey];
-          if (lineKey.length === 140 || typeof value !== 'string' || !value.trim()) return;
+          if (lineKey.length === 140 || !MineradioLyricTranslationResult.hasTranslationText(value)) return;
           map[lineKey] = value;
           // 只补缺失键，绝不覆盖本会话已翻译/已存在的译文。
           if (typeof cache[lineKey] !== 'string' || !cache[lineKey].trim()) cache[lineKey] = value;
@@ -11788,7 +11788,7 @@ async function loadSongLyricTranslations(song) {
 }
 function recordSongLyricTranslation(song, lineKey, translated) {
   if (!songLyricTranslationDbEnabled()) return;
-  if (!lineKey || typeof translated !== 'string' || !translated.trim()) return;
+  if (!lineKey || !MineradioLyricTranslationResult.hasTranslationText(translated)) return;
   var key = songLyricTranslationKeyOf(song);
   if (!key) return;
   touchSongLyricTranslationMemory(key);
@@ -11907,13 +11907,19 @@ function parseLyricLlmTranslation(data, batch) {
 }
 // Reuse the same line keys, language checks and deduplication for playback and prefetch.
 function collectPendingLyricTranslations(lines, song, songMap, failures, fillGlobalCache) {
-  var pending = [], byKey = Object.create(null), cachedHits = 0;
+  var pending = [], byKey = Object.create(null), changed = false;
   var cache = readLyricLlmTranslateCache();
   for (var i = 0; i < lines.length; i++) {
     var line = lines[i];
-    if (!line || !line.text || line.fallback || line.translation) continue;
+    if (!line || !line.text || line.fallback) continue;
+    if (line.translation) {
+      if (!MineradioLyricTranslationResult.isSlashPlaceholder(line.translation)) continue;
+      delete line.translation;
+      delete line.translationSource;
+      changed = true;
+    }
     var sourceText = String(line.text).split('\n')[0].trim();
-    if (!sourceText || isNoLyricText(sourceText)) continue;
+    if (!MineradioLyricTranslationResult.hasTranslationText(sourceText) || isNoLyricText(sourceText)) continue;
     var target = lyricLineTranslateTarget(sourceText);
     var key = lyricLlmTranslateCacheKey(target + '\u0000' + sourceText);
     var item = { text: sourceText, key: key, target: target };
@@ -11929,7 +11935,7 @@ function collectPendingLyricTranslations(lines, song, songMap, failures, fillGlo
         cache[key] = translated;
         lyricLlmTranslateState.cacheDirty = true;
       }
-      cachedHits++;
+      changed = true;
       continue;
     }
     if (Object.prototype.hasOwnProperty.call(cache, key)) {
@@ -11942,7 +11948,7 @@ function collectPendingLyricTranslations(lines, song, songMap, failures, fillGlo
     byKey[key] = item;
     pending.push(item);
   }
-  return { pending: pending, cachedHits: cachedHits };
+  return { pending: pending, changed: changed };
 }
 function scheduleLyricLlmTranslation(force) {
   var state = lyricLlmTranslateState;
@@ -11986,7 +11992,7 @@ function scheduleLyricLlmTranslation(force) {
   var work = collectPendingLyricTranslations(lyricsLines, fillSong, fillSongMap, state.failures, true);
   var pending = work.pending;
   persistLyricLlmTranslateCache();
-  if (work.cachedHits) bumpStageLyricRows();
+  if (work.changed) bumpStageLyricRows();
   if (!pending.length) {
     // 空队列不应保留旧进度；完成/失败提示仍按各自的定时器收起。
     if (!lyricTranslateChipHideTimer) setLyricTranslateChip(null);
@@ -31271,7 +31277,7 @@ function rememberLyricBucketText(bucket, text, words) {
   for (var start = 0, i = 0, len = source.length; i <= len; i++) {
     if (i !== len && source.charCodeAt(i) !== 10) continue;
     var row = source.slice(start, i).replace(/[ \t]+/g, ' ').trim();
-    if (row) {
+    if (row && !MineradioLyricTranslationResult.isSlashPlaceholder(row)) {
       var norm = row.toLowerCase();
       if (!bucket.seen[norm]) {
         bucket.seen[norm] = true;

@@ -12,9 +12,10 @@
       return Number.isFinite(value) ? value : fallback;
     }
     function alternate(node, kind) {
-      return Array.from(node.getElementsByTagNameNS('*', 'span')).filter(function (span) {
+      var text = Array.from(node.getElementsByTagNameNS('*', 'span')).filter(function (span) {
         return kind === 'translation' ? /^x-translation/i.test(role(span)) : /^x-roman/i.test(role(span));
       }).map(function (span) { return span.textContent; }).join('').trim();
+      return kind === 'translation' && MineradioLyricTranslationResult.isSlashPlaceholder(text) ? '' : text;
     }
     function track(node, start, end) {
       var words = [], text = '';

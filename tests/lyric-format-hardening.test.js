@@ -330,7 +330,8 @@ function createLyricEnsureContext(hooks) {
 function createLyricParser() {
   /** @returns {boolean} 空白文本视为无歌词。 */
   function isNoLyricText(text) { return !String(text || '').trim(); }
-  const context = { Array, Math, Number, Object, String, RegExp, isFinite, isNoLyricText };
+  const context = { Array, Math, Number, Object, String, RegExp, isFinite, isNoLyricText,
+    MineradioLyricTranslationResult: require('../public/lyric-translation-result') };
   vm.runInNewContext(
     sliceSource(readAppSource(), 'function lyricTagTimeToSeconds(', 'function renderLyrics(')
       + '\nthis.parseLyricText = parseLyricText;'

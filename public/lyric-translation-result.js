@@ -12,15 +12,22 @@
     return /[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(text);
   }
 
+  function isSlashPlaceholder(text) {
+    return /^\s*[/／][\s/／]*$/.test(text);
+  }
+
+  function hasTranslationText(text) {
+    return typeof text === 'string' && /[\p{L}\p{N}]/u.test(text);
+  }
+
   function looksValid(text, target) {
-    const value = String(text || '').trim();
-    if (!value) return false;
+    if (!hasTranslationText(text)) return false;
     const language = String(target || '').toLowerCase();
     if (language.includes('english') || /^(en|英文|英语)$/.test(language)) {
-      return !hasHan(value) && !hasKana(value) && !/[가-힣]/.test(value);
+      return !hasHan(text) && !hasKana(text) && !/[가-힣]/.test(text);
     }
     if (language.includes('chinese') || language.includes('中') || /^zh(?:-|$)/.test(language)) {
-      return hasHan(value) && !hasKana(value);
+      return hasHan(text) && !hasKana(text);
     }
     return true;
   }
@@ -125,6 +132,6 @@
     }
   }
 
-  return { hasHan, hasKana, looksValid, parseLines, parseNumberedLine, normalizeLine, buildMessages,
+  return { hasHan, hasKana, isSlashPlaceholder, hasTranslationText, looksValid, parseLines, parseNumberedLine, normalizeLine, buildMessages,
     createSseParser, readStreamingResult };
 });

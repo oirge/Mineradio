@@ -7,6 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const url = require('node:url');
 const vm = require('node:vm');
+const MineradioLyricTranslationResult = require('../public/lyric-translation-result');
 
 /**
  * 截取生产歌词时间轴解析器，验证新增格式仍复用播放器统一歌词行结构。
@@ -28,7 +29,7 @@ function createTimedLyricParser() {
   /** @returns {boolean} 测试文本均不是无歌词占位。 */
   function isNoLyricText(text) { return !String(text || '').trim(); }
 
-  const context = { Array, Math, Number, Object, String, RegExp, isFinite, isNoLyricText };
+  const context = { Array, Math, Number, Object, String, RegExp, isFinite, isNoLyricText, MineradioLyricTranslationResult };
   vm.runInNewContext(
     readTimedLyricParserSource() + '\nthis.parseTimedLyricText = parseTimedLyricText;',
     context,
@@ -55,7 +56,7 @@ function createLocalLyricParser() {
   /** @returns {boolean} 测试歌词均不是无歌词占位。 */
   function isNoLyricText(text) { return !String(text || '').trim(); }
 
-  const context = { Array, Math, Number, Object, String, RegExp, audio: null, isFinite, isNoLyricText };
+  const context = { Array, Math, Number, Object, String, RegExp, audio: null, isFinite, isNoLyricText, MineradioLyricTranslationResult };
   vm.runInNewContext(
     source.slice(cloneStart, cloneEnd)
       + source.slice(customStart, customEnd)

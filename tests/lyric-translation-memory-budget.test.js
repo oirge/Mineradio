@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const MineradioLyricTranslationResult = require('../public/lyric-translation-result');
 
 // Exercise cache ownership independently of provider configuration and UI scheduling.
 const source = fs.readFileSync(path.join(__dirname, '../public/app.js'), 'utf8');
@@ -21,7 +22,7 @@ function cacheClient(options = {}) {
   let current = '', timerId = 0;
   const timers = new Map(), writes = [], reads = [], persisted = [], store = options.store || {};
   const scope = {
-    console: { warn() {} },
+    console: { warn() {} }, MineradioLyricTranslationResult,
     window: { desktopWindow: { isDesktop: true } },
     LYRIC_LLM_TRANSLATE_STORE_KEY: 'test-cache', LYRIC_LLM_TRANSLATE_LIMIT: 1200,
     lyricLlmTranslateState: { cache: null, cacheDirty: false }, localLibraryPersistentGeneration: 1,
