@@ -100,7 +100,7 @@
     "uiohook-napi": "1.5.5"
   },
   "devDependencies": {
-    "electron": "43.9.1",
+    "electron": "45.7.0",
     "electron-builder": "^26.15.3",
     "rcedit": "^5.0.2"
   },

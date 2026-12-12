@@ -21,6 +21,9 @@ const SCANNED_FILES = [
   'AI_HANDOFF.md',
   'docs/PROJECT_MEMORY.md',
   'docs/HANDOFF_NEXT_CHAT.md',
+  'docs/archive/RELEASE_ARCHIVE_up_to_v2.7.md',
+  'docs/archive/PROJECT_MEMORY_ARCHIVE.md',
+  'docs/archive/AI_HANDOFF_ARCHIVE.md',
 ];
 
 // 乱码检测原理：真正的乱码是「UTF-8 字节被当成 GBK 解码」。把一行按 GBK 编码回字节、
