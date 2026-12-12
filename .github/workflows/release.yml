@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v2.9.4)'
+        description: 'Release tag (e.g. v2.9.5)'
         required: true
-        default: 'v2.9.4'
+        default: 'v2.9.5'
       compare_startup:
         description: 'Compare the packaged candidate with v2.8.2 on hosted Windows before uploading'
         type: boolean
