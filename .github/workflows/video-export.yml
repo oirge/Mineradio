@@ -14,6 +14,7 @@ on:
       - 'public/video-export.js'
       - 'vendor-src/folia/src/mineradio/**'
       - 'scripts/verify-video-export-electron.js'
+      - 'scripts/run-desktop-translation-check.js'
       - 'scripts/verify-desktop-translation-electron.js'
   pull_request:
     paths:
@@ -26,6 +27,7 @@ on:
       - 'public/video-export.js'
       - 'vendor-src/folia/src/mineradio/**'
       - 'scripts/verify-video-export-electron.js'
+      - 'scripts/run-desktop-translation-check.js'
       - 'scripts/verify-desktop-translation-electron.js'
 
 permissions:
@@ -56,7 +58,7 @@ jobs:
         run: |
           node -e 'const fs=require("fs");new Function("exports","require","module","__filename","__dirname",fs.readFileSync("scripts/verify-desktop-translation-electron.js","utf8"));'
           if ($LASTEXITCODE -ne 0) { throw 'Translation Electron CommonJS preflight failed' }
-          node node_modules/electron/cli.js scripts/verify-desktop-translation-electron.js
+          node scripts/run-desktop-translation-check.js
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
