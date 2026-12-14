@@ -46,9 +46,21 @@ with sync_playwright() as p:
         page.evaluate("audio.pause(); audio.currentTime = 20; window.__optionsAudio = audio; window.__optionsContext = audioCtx; window.__optionsQueue = playQueue; setUiLanguage('zh-CN')")
         page.locator('#folia-floating-switch').click()
         child = page.frame_locator('#folia-frame')
-        child.get_by_test_id('local-open-playback').click(timeout=60000)
+        page.locator('#folia-interface.folia-ready').wait_for(state='attached', timeout=60000)
+        expect(child.get_by_test_id('local-player')).to_have_attribute('data-active', 'true')
+        expect(child.get_by_test_id('local-current-track')).to_contain_text('Options-')
         panel = child.get_by_test_id('local-playback-settings')
-        expect(panel).to_be_visible()
+
+        def open_playback(surface):
+            opener = surface.get_by_test_id('local-open-playback')
+            opener.click()
+            expect(opener).to_have_attribute('aria-expanded', 'true')
+            # The first click after each frame load imports the panel under Suspense.
+            # Wait for that mount separately from checking its rendered visibility.
+            panel.wait_for(state='attached')
+            expect(panel).to_be_visible()
+
+        open_playback(child)
         child.get_by_test_id('local-rate-1.5').click()
         child.get_by_test_id('local-sleep-30').click()
         child.get_by_test_id('local-replaygain-enabled').check()
@@ -81,8 +93,7 @@ with sync_playwright() as p:
 
         for view in ['records', 'posters', 'lyrics']:
             child.get_by_test_id(f'local-view-{view}').click()
-            child.get_by_test_id('local-open-playback').click()
-            expect(panel).to_be_visible()
+            open_playback(child)
             panel.get_by_role('button', name='Close', exact=True).press('Escape')
             expect(panel).to_have_count(0)
         # Both normal and desktop titlebar portals retain the same entry point.
@@ -90,8 +101,7 @@ with sync_playwright() as p:
         # The desktop titlebar auto-hides after inactivity; reveal it through the real pointer path.
         page.mouse.move(720, 10)
         page.wait_for_function("!document.body.classList.contains('folia-chrome-hidden')")
-        page.get_by_test_id('local-open-playback').click()
-        expect(panel).to_be_visible()
+        open_playback(page)
         panel.get_by_role('button', name='Close', exact=True).click()
         page.evaluate("document.body.classList.remove('desktop-shell'); setUiLanguage('zh-CN')")
         done('the shortcut entry works in all three views and in the desktop titlebar')
@@ -168,7 +178,7 @@ with sync_playwright() as p:
         child.get_by_test_id('local-visualizer-mode').select_option('classic')
         expect(child.get_by_test_id('local-classic-avoid-overlap')).to_be_checked()
         visual.locator('.local-panel-title button[aria-label="关闭"]').click()
-        child.get_by_test_id('local-open-playback').click()
+        open_playback(child)
         expect(child.get_by_test_id('local-rate-0.75')).to_have_attribute('aria-pressed', 'true')
         assert page.evaluate('audio === __optionsAudio && audioCtx === __optionsContext && playQueue === __optionsQueue')
         capture_screenshot(page, path=str(OUT / 'restored.png'))
