@@ -1,5 +1,9 @@
 # 视频导出 Permission denied
 
+## 2026-12-14：Electron 45 的实际验收
+
+Windows 运行 49279869679 的录制已开始。Electron 45.7.0 将该隐藏导出页的请求报告为 `display-capture`，`mediaTypes` 恰为 `['video']`，普通音频检查仍被拒绝。旧验收脚本只接受 Electron 43 的 `media` 和空列表，造成误报。逐次核验本次录制的真实主 frame、WebContents、完整导出 URL、隐藏窗口及无音频的 tab 约束。生产权限逻辑不变。
+
 ## 2026-11-04：2.6.7 的实际故障
 
 用户安装发布版后，开始歌词／可视化视频导出提示 Permission denied。正式应用调用 `wallpaperEngineBridge.configureSessionPermissions()`，它为默认 session 同时安装 check／request 处理器；原实现只认识 WE capture grant。独立视频验收没有安装它，Electron 默认允许，造成测试通过而正式版拒绝。

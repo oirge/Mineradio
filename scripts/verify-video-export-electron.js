@@ -210,7 +210,32 @@ async function until(source, label, timeout = 35000) {
   throw new Error(`Timed out: ${label}; state=${JSON.stringify(await evaluate('window.fixture.getState()'))}`);
 }
 
+function assertTabCaptureEvidence(decisions, surface, capture, port) {
+  const url = surface.webContents.getURL();
+  const job = new URL(url).searchParams.get('videoExport');
+  assert.match(job || '', /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i);
+  assert.equal(url, `http://127.0.0.1:${port}/vendor/folia/index.html?videoExport=${job}`);
+  assert.equal(surface.isVisible(), false);
+  assert.equal(capture.constraints.audio, false);
+  assert.equal(capture.constraints.video.mandatory.chromeMediaSource, 'tab');
+  const grants = decisions.filter(item => item.phase === 'request' && item.allowed
+    && (item.permission === 'media' || item.permission === 'display-capture'));
+  assert.ok(grants.length, 'the production policy must authorize this recording');
+  for (const grant of grants) {
+    assert.equal(grant.contentsId, surface.webContents.id);
+    assert.equal(grant.url, url);
+    assert.equal(grant.details.requestingUrl, url);
+    assert.equal(grant.details.isMainFrame, true);
+    // Electron 43 uses media with no device types. Electron 45 reports a video-only display capture.
+    const types = grant.details.mediaTypes;
+    assert.ok(Array.isArray(types));
+    if (grant.permission === 'media') assert.equal(types.length, 0);
+    else assert.ok(types.length === 1 && types[0] === 'video');
+  }
+}
+
 async function start(name, width, height, mode = 'classic', startMode = 'current', noLyrics = false, transitionBehavior, frameRate) {
+  const firstDecision = permissionDecisions.length;
   nextSaveName = name;
   await evaluate(`fixtureFirst.pause(); fixtureNext.pause(); window.audio = fixtureFirst; audio.src=${JSON.stringify(name === 'landscape-full' ? '/fixture.wav' : '/fixture-long.wav')}; audio.load();`);
   await until('audio.readyState>=3','fixture song load');
@@ -230,6 +255,7 @@ async function start(name, width, height, mode = 'classic', startMode = 'current
   const targetFrameRate = frameRate ?? 30;
   assert.equal(result.frameRate, targetFrameRate, 'host state must retain the selected FPS');
   const capture = await evaluate('fixtureCaptureInfo');
+  assertTabCaptureEvidence(permissionDecisions.slice(firstDecision), surface, capture, port);
   assert.equal(capture.constraints.video.mandatory.maxFrameRate, targetFrameRate, 'native tab capture must request the selected FPS');
   assert.ok(capture.settings.frameRate > 0 && capture.settings.frameRate <= targetFrameRate + 0.01,
     'the native track must report a valid frame rate within the selected cap');
@@ -532,10 +558,6 @@ async function run() {
   const originalBounds = host.getBounds();
 
   const landscapeStart = await start('landscape-full',1280,720,'classic','from-start');
-  assert.ok(permissionDecisions.some(decision=>decision.phase==='request' && decision.allowed
-    && decision.permission==='media' && decision.details.mediaTypes?.length===0
-    && decision.details.isMainFrame && decision.url.includes('videoExport=')),
-  'the real production policy must authorize the current hidden tab capture');
   logCheck('production session policy authorizes only the active export tab capture');
   assert.ok(landscapeStart.playheadAtStart < 1.2, 'whole-song export must restart the song after preparing');
   await until('audio.currentTime>=1.2','landscape first active lyric');

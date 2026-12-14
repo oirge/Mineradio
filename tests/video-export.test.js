@@ -143,11 +143,40 @@ test('正式版权限处理器仅在导出准备时放行宿主的 tab 视频采
   const surface = h.windows[0];
   assert.equal(policy.request('media', { mediaTypes: [], requestingUrl: surface.url }, surface.webContents), true,
     'Electron can attribute the request to the captured surface');
+  assert.equal(policy.request('display-capture', { mediaTypes: ['video'], requestingUrl: surface.url }, surface.webContents), true,
+    'Electron 45 attributes the video-only tab request to the active surface');
   assert.equal(policy.check('display-capture'), true);
   assert.equal(policy.request('display-capture', { mediaTypes: ['video'] }), true);
   await h.chunk(session.id, 0, [1, 2]);
   assert.equal(policy.request('media', { mediaTypes: [] }), false, 'first encoded chunk revokes the grant');
+  assert.equal(policy.request('display-capture', { mediaTypes: ['video'], requestingUrl: surface.url }, surface.webContents), false);
   assert.equal(policy.check('display-capture'), false);
+});
+
+test('native export evidence requires a fresh, video-only grant for the exact hidden surface', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../scripts/verify-video-export-electron.js'), 'utf8');
+  const start = source.indexOf('function assertTabCaptureEvidence(');
+  const end = source.indexOf('async function start(', start);
+  assert.ok(start >= 0 && end > start);
+  const check = vm.runInNewContext(source.slice(start, end) + '\nassertTabCaptureEvidence', { assert, URL });
+  const url = 'http://127.0.0.1:3210/vendor/folia/index.html?videoExport=33a55033-8d29-419b-9b63-833f7c5cfdc1';
+  const surface = { webContents: { id: 2, getURL: () => url }, isVisible: () => false };
+  const capture = { constraints: { audio: false, video: { mandatory: { chromeMediaSource: 'tab' } } } };
+  const grant = { phase: 'request', contentsId: 2, allowed: true, url, permission: 'display-capture',
+    details: { requestingUrl: url, isMainFrame: true, mediaTypes: ['video'] } };
+  const verify = decisions => check(decisions, surface, capture, 3210);
+  verify([{ ...grant, allowed: false }, grant]);
+  verify([{ ...grant, permission: 'media', details: { ...grant.details, mediaTypes: [] } }]);
+  assert.throws(() => verify([]));
+  assert.throws(() => verify([{ ...grant, phase: 'check' }]));
+  assert.throws(() => verify([{ ...grant, allowed: false }]));
+  for (const change of [{ contentsId: 1 }, { url: url + '&other=1' }, { permission: 'media' },
+    ...[{ isMainFrame: false }, { requestingUrl: url + '#other' }, { mediaTypes: ['audio', 'video'] },
+      { mediaTypes: [] }, { mediaTypes: undefined }].map(extra => ({ details: { ...grant.details, ...extra } }))]) {
+    assert.throws(() => verify([grant, { ...grant, ...change }]), 'an extra unrelated grant must fail');
+  }
+  capture.constraints.audio = true;
+  assert.throws(() => verify([grant]));
 });
 
 test('导出授权不放行摄像头、麦克风、其他页面、子 frame 或桌面选择', async t => {
