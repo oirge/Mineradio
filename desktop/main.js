@@ -160,7 +160,6 @@ let desktopLyricsPointerCapture = false;
 let desktopLyricsMouseIgnored = null;
 let desktopLyricsMouseForwarded = null;
 let desktopLyricsLastStateSignature = '';
-let desktopLyricsLastOpacity = null;
 let desktopLyricsMousePoller = null;
 let desktopLyricsMousePollerBuffer = '';
 let desktopLyricsHotBounds = null;
@@ -215,6 +214,7 @@ let windowFullscreenActive = false;
 let windowFullscreenDisplayId = null;
 let mainWindowFullscreenVisibilityTimer = null;
 let mainWindowIntentionalHide = false;
+let mainWindowTaskbarSkipped = false;
 let mainWindowStateTimer = null;
 let tray = null;
 let closeToTrayEnabled = true;
@@ -1699,10 +1699,39 @@ function getSenderWindow(event) {
   return BrowserWindow.fromWebContents(event.sender);
 }
 
+// 保留 Windows 用于应用分组的普通主窗口。仅移除任务栏按钮，歌词和迷你窗仍是工具窗口。
+function minimizeMainWindowToTray(win) {
+  if (process.platform === 'win32') {
+    try {
+      if (!win.isMinimized() && win.isVisible() && win.isMinimizable()) win.minimize();
+      if (win.isMinimized()) {
+        if (!mainWindowTaskbarSkipped) win.setSkipTaskbar(true);
+        mainWindowTaskbarSkipped = true;
+        return;
+      }
+    } catch (error) {
+      console.warn('最小化到托盘失败，改为隐藏主窗口', error.message);
+    }
+  }
+  win.hide();
+}
+
+function restoreMainWindowTaskbar(win) {
+  if (!mainWindowTaskbarSkipped) return;
+  try {
+    win.setSkipTaskbar(false);
+    mainWindowTaskbarSkipped = false;
+  } catch (error) {
+    // 即使 Explorer 暂时不可用，仍要允许从托盘恢复并聚焦主窗口。
+    console.warn('恢复主窗口任务栏按钮失败', error.message);
+  }
+}
+
 function focusMainWindow() {
   if (!mainWindow || mainWindow.isDestroyed()) return false;
   miniPlayerActive = false;
   hideMiniPlayerWindow();
+  restoreMainWindowTaskbar(mainWindow);
   mainWindowIntentionalHide = false;
   if (mainWindow.isMinimized()) mainWindow.restore();
   if (!mainWindow.isVisible()) mainWindow.show();
@@ -2991,7 +3020,7 @@ function sendDesktopLyricsSizeState(size) {
 }
 
 /**
- * 应用桌面歌词位置与透明度；已有手动位置默认优先。
+ * 应用桌面歌词位置，已有手动位置默认优先。透明度仅由歌词页面合成一次。
  * @param {object} payload 当前桌面歌词状态。
  * @param {{force?:boolean}} options 是否忽略手动位置并强制按比例定位。
  * @returns {void}
@@ -3003,7 +3032,6 @@ function positionDesktopLyricsWindow(payload = desktopLyricsStateCache.value, op
     shouldUseManualBounds ? desktopLyricsUserBounds : desktopLyricsDefaultBounds(payload),
     { allowPartial: !!shouldUseManualBounds },
   );
-  setDesktopLyricsOpacity(payload.opacity);
 }
 
 function roundedStateValue(value, scale = 1000) {
@@ -3062,14 +3090,6 @@ function desktopLyricsStateSignature(state) {
   ].join('|');
 }
 
-function setDesktopLyricsOpacity(value) {
-  if (!desktopLyricsWindow || desktopLyricsWindow.isDestroyed() || typeof desktopLyricsWindow.setOpacity !== 'function') return;
-  const nextOpacity = clampNumber(value, 0.28, 1, 0.92);
-  if (desktopLyricsLastOpacity != null && Math.abs(desktopLyricsLastOpacity - nextOpacity) <= 0.001) return;
-  desktopLyricsLastOpacity = nextOpacity;
-  desktopLyricsWindow.setOpacity(nextOpacity);
-}
-
 /**
  * 将当前歌词状态增量发送到桌面歌词 renderer。
  * @param {boolean} force 是否忽略签名判重。
@@ -3092,13 +3112,10 @@ function sendDesktopLyricsState(force = false) {
 function createDesktopLyricsWindow(payload = {}) {
   const previousState = desktopLyricsStateCache.value;
   const previousY = previousState.y;
-  const previousOpacity = previousState.opacity;
   const state = desktopLyricsStateCache.setEnabled(true, payload);
   const hasY = Object.prototype.hasOwnProperty.call(payload || {}, 'y');
   const nextY = clampNumber(state.y, 0.08, 0.92, 0.76);
   const yChanged = hasY && Number.isFinite(Number(previousY)) && Math.abs(nextY - clampNumber(previousY, 0.08, 0.92, 0.76)) > 0.001;
-  const opacityChanged = Object.prototype.hasOwnProperty.call(payload || {}, 'opacity')
-    && Math.abs(clampNumber(state.opacity, 0.28, 1, 0.92) - clampNumber(previousOpacity, 0.28, 1, 0.92)) > 0.001;
   // 首次启动时 renderer 会重新发送保存的 y 偏好；它不应覆盖已经从磁盘恢复的手动窗口坐标。
   // 只有现存窗口收到用户的 y 调整时，才清除手动 bounds 并切回比例定位。
   const resetManualBounds = yChanged && desktopLyricsWindow && !desktopLyricsWindow.isDestroyed();
@@ -3106,8 +3123,6 @@ function createDesktopLyricsWindow(payload = {}) {
   if (desktopLyricsWindow && !desktopLyricsWindow.isDestroyed()) {
     if (resetManualBounds) {
       positionDesktopLyricsWindow(state, { force: true });
-    } else if (opacityChanged) {
-      setDesktopLyricsOpacity(state.opacity);
     }
     applyDesktopLyricsMouseBehavior();
     sendDesktopLyricsState();
@@ -3174,7 +3189,6 @@ function createDesktopLyricsWindow(payload = {}) {
     desktopLyricsMouseIgnored = null;
     desktopLyricsMouseForwarded = null;
     desktopLyricsLastStateSignature = '';
-    desktopLyricsLastOpacity = null;
     desktopLyricsHotBounds = null;
     desktopLyricsWindowGeometrySignature = '';
   }
@@ -3224,7 +3238,6 @@ function closeDesktopLyricsWindow(options = {}) {
   desktopLyricsMouseIgnored = null;
   desktopLyricsMouseForwarded = null;
   desktopLyricsLastStateSignature = '';
-  desktopLyricsLastOpacity = null;
   desktopLyricsHotBounds = null;
   desktopLyricsWindowGeometrySignature = '';
   stopDesktopLyricsMousePoller();
@@ -5724,6 +5737,7 @@ function armMainWindowShowWatchdog(win) {
   mainWindowShowWatchdogTimer = setTimeout(() => {
     mainWindowShowWatchdogTimer = null;
     if (appQuitting || !win || win.isDestroyed() || win !== mainWindow || win.isVisible()) return;
+    if (mainWindowIntentionalHide || win.isMinimized()) return;
     console.warn('主窗口 ready-to-show 超时，兜底显示一次。');
     try {
       win.show();
@@ -5856,7 +5870,7 @@ async function createWindow() {
     backgroundColor: '#00000000',
     hasShadow: true,
     autoHideMenuBar: true,
-    title: APP_NAME,
+    title: process.platform === 'win32' ? APP_DISPLAY_NAME : APP_NAME,
     icon: APP_ICON_ICO,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -5867,6 +5881,11 @@ async function createWindow() {
     },
   });
   mainWindowLifecycleStarted = true;
+
+  // Windows 重新分组时也会采用窗口标题，避免网页的通用标题覆盖二创版显示名。
+  if (process.platform === 'win32') {
+    mainWindow.on('page-title-updated', event => event.preventDefault());
+  }
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     openAllowedExternalUrl(url);
@@ -5914,6 +5933,7 @@ async function createWindow() {
   armMainWindowShowWatchdog(mainWindow);
   mainWindow.once('ready-to-show', () => {
     clearMainWindowShowWatchdog();
+    if (mainWindowIntentionalHide || mainWindow.isMinimized()) return;
     mainWindow.show();
     sendWindowState(mainWindow);
   });
@@ -5932,6 +5952,8 @@ async function createWindow() {
   });
   mainWindow.on('restore', () => {
     resetMainWindowMoveState();
+    restoreMainWindowTaskbar(mainWindow);
+    mainWindowIntentionalHide = false;
     miniPlayerActive = false;
     hideMiniPlayerWindow();
     sendWindowState(mainWindow);
@@ -5972,8 +5994,7 @@ async function createWindow() {
       // 用户主动收进托盘：全屏可见性看门狗不能把窗口再抢回前台。
       mainWindowIntentionalHide = true;
       clearMainWindowFullscreenVisibilityGuard();
-      mainWindow.hide();
-      if (miniPlayerActive) showMiniPlayerWindow();
+      minimizeMainWindowToTray(mainWindow);
       sendWindowState(mainWindow);
       return;
     }
@@ -5981,6 +6002,7 @@ async function createWindow() {
     hideMiniPlayerWindow();
   });
   mainWindow.on('closed', () => {
+    mainWindowTaskbarSkipped = false;
     void videoExportManager.dispose();
     resetMainWindowMoveState();
     if (mainWindowStateTimer) {
