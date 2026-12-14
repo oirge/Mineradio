@@ -92,8 +92,8 @@ test('window ranges remain bounded at the start, middle and end without truncati
   assert.equal(range(10000, 64 * 10000, 640, 64).end, 10000);
 });
 
-test('windowed DOM reuses unchanged rows, keeps a distant drag source alive, repairs changed rows after dragend and cancels detached work', () => {
-  const frames = new Map(); let frameId = 0, prepared = 0;
+function windowedDomFixture() {
+  const frames = new Map(); let frameId = 0;
   const document = { createElement(tag) {
     if (tag !== 'template') return new Element();
     return { content: {}, set innerHTML(html) { const node = new Element(); node.html = html; this.content.firstElementChild = node; } };
@@ -117,6 +117,52 @@ test('windowed DOM reuses unchanged rows, keeps a distant drag source alive, rep
     cancelAnimationFrame(id) { frames.delete(id); }, getComputedStyle: () => ({ rowGap: '6', marginTop: '0', marginBottom: '0', height: '54px', boxSizing: 'border-box' }) };
   vm.runInNewContext(read('windowed-list.js'), { window: global });
   const root = new Element(), list = global.MineradioWindowedList;
+  return { frames, root, list, global, Element };
+}
+
+test('Tab and Shift+Tab across a virtual boundary keep focus when automatic centering finishes', t => {
+  const { root, list, global, Element, frames } = windowedDomFixture();
+  const { gsap } = require('../public/vendor/gsap.min.js');
+  global.gsap = gsap;
+  t.after(() => { gsap.killTweensOf(root); gsap.ticker.sleep(); });
+  Element.prototype.querySelectorAll = function () {
+    return this.buttons ||= [0, 1].map(() => ({
+      closest: () => this,
+      focus() { root.ownerDocument.activeElement = this; },
+    }));
+  };
+  list.render(root, { key: 'queue', count: 10000, scroller: root, stride: 60, renderRow: i => '<div>' + i + '</div>' });
+  for (const backwards of [false, true]) {
+    const rows = root.children.filter(node => node.getAttribute('data-windowed-index') != null);
+    const edge = backwards ? rows[0] : rows.at(-1);
+    const index = Number(edge.getAttribute('data-windowed-index')) + (backwards ? -1 : 1);
+    const button = edge.querySelectorAll()[backwards ? 0 : 1];
+    button.focus();
+    // Exercise both a pending and an already started tween, without relying on wall-clock timing.
+    root.fade = 0;
+    const centering = gsap.to(root, { scrollTop: 0, fade: 1, duration: 0.32, paused: true });
+    if (backwards) centering.progress(0.1);
+    let prevented = false;
+    root.listeners.get('keydown')({ key: 'Tab', target: button, shiftKey: backwards, preventDefault() { prevented = true; } });
+    assert.ok(prevented);
+    const target = root.ownerDocument.activeElement;
+    const row = target.closest();
+    assert.equal(Number(row.getAttribute('data-windowed-index')), index);
+    assert.equal(target, row.querySelectorAll()[backwards ? 1 : 0]);
+    const top = root.scrollTop;
+    centering.progress(1);
+    root.listeners.get('scroll')();
+    for (const callback of frames.values()) callback();
+    frames.clear();
+    assert.equal(root.scrollTop, top, 'centering must not pull the focused row out of the window');
+    assert.equal(row.parent, root);
+    assert.equal(root.fade, 1, 'unrelated animation properties must continue');
+  }
+});
+
+test('windowed DOM reuses unchanged rows, keeps a distant drag source alive, repairs changed rows after dragend and cancels detached work', () => {
+  const { frames, root, list, global } = windowedDomFixture();
+  let prepared = 0;
   const songs = Array.from({ length: 10000 }, (_, i) => 'Track ' + i);
   const options = { key: 'queue', count: songs.length, scroller: root, stride: 60,
     prepare(start, end) { prepared += end - start; return i => '<div>' + songs[i] + '</div>'; } };

@@ -9,25 +9,21 @@ const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const http = require('node:http');
-const os = require('node:os');
 const path = require('node:path');
 const { app, safeStorage } = require('electron');
+const { checkedProfile } = require('./run-desktop-translation-check');
 const { createTranslationSettingsStore } = require('../desktop/translation-settings');
 const { testTranslationConfiguration, redactTranslationMessage } = require('../desktop/translation-client');
 
 const ROOT = path.resolve(__dirname, '..');
 const OUT = path.join(ROOT, 'artifacts', 'ui-language', 'video-export');
-const TEMP_ROOT = fs.realpathSync(os.tmpdir());
-const PROFILE = fs.mkdtempSync(path.join(TEMP_ROOT, 'mineradio-translation-ci-'));
-const OWNER_FILE = path.join(PROFILE, '.mineradio-translation-ci-owner');
-const OWNER = crypto.randomBytes(32).toString('hex');
+const PROFILE = checkedProfile(process.env.MINERADIO_CI_PROFILE, process.env.MINERADIO_CI_PROFILE_OWNER);
 const SYNTHETIC_KEY = 'synthetic-ci-' + crypto.randomBytes(32).toString('hex');
 const MODEL = 'mineradio-native-translation-ci';
 const checks = [], failures = [];
 let fixture, finished = false, requireKey = true, fixtureRequests = 0;
 const observed = { model: false, authorization: false, noKey: false, requestFormat: false };
 
-fs.writeFileSync(OWNER_FILE, OWNER, { encoding: 'utf8', mode: 0o600 });
 fs.mkdirSync(OUT, { recursive: true });
 app.setName('Mineradio translation CI');
 app.setPath('userData', PROFILE);
@@ -38,15 +34,6 @@ function check(name, condition) {
   assert.ok(condition, name);
   checks.push({ name, passed: true });
 }
-function removeOwnedProfile() {
-  const absolute = path.resolve(PROFILE), real = fs.realpathSync(PROFILE);
-  const same = (left, right) => left.toLowerCase() === right.toLowerCase();
-  assert.ok(same(path.dirname(absolute), TEMP_ROOT), 'Temporary profile must remain inside the resolved temp directory');
-  assert.ok(path.basename(absolute).startsWith('mineradio-translation-ci-'), 'Temporary profile must retain its task prefix');
-  assert.ok(!fs.lstatSync(absolute).isSymbolicLink() && same(real, absolute), 'Temporary profile must not be redirected');
-  assert.ok(fs.readFileSync(OWNER_FILE, 'utf8') === OWNER, 'Temporary profile ownership marker must match');
-  fs.rmSync(absolute, { recursive: true, force: true, maxRetries: 6, retryDelay: 200 });
-}
 async function finish(error) {
   if (finished) return;
   finished = true;
@@ -55,8 +42,6 @@ async function finish(error) {
   if (fixture) {
     await new Promise(resolve => { fixture.close(resolve); fixture.closeAllConnections(); });
   }
-  try { removeOwnedProfile(); }
-  catch (_) { failures.push('Owned temporary translation profile cleanup failed'); }
   const report = { platform: process.platform, electron: process.versions.electron || '', runtime: 'native-electron',
     windowsCreated: 0, realExternalServicesUsed: false, checks, fixtureRequests, observed, failures };
   fs.writeFileSync(path.join(OUT, 'translation-native-report.json'), JSON.stringify(report, null, 2));

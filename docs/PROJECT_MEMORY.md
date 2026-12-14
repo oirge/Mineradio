@@ -4,7 +4,7 @@
 
 ## Stable Project Facts
 
-- 当前已发布基线：`v2.9.4`（2026-12-12，PR #217 merge `ab752cf5`，tag `v2.9.4` 指向 `858b562b`）。当前维护分支已完成 Electron 运行时升级至 `45.7.0` 及历史文档归档。
+- 当前源码为 `v2.9.6`，基于 `v2.9.5`（PR #218 合并为 `8da7d434`，发行提交 `41d60569`），沿用 Electron `45.7.0`。
 - GitHub 仓库：`https://github.com/oirge/Mineradio.git`（本地检出路径随机器变化，不要硬编码旧路径）。
 - 安装身份与数据身份：`appId` 为 `com.mineradio.desktop.oirge`、`productName` / 快捷方式为 `Mineradio 二创`、`executableName` 为 `Mineradio-oirge`；用户数据目录固定为 `%APPDATA%\Mineradio-oirge`（由 `tests/coexist-with-upstream-install.test.js` 钉住，绝不可更改）。
 - 发布分支规则：`main` 是发布线，发版走 `release/vX.Y.Z`（或功能分支）+ PR，**必须用 merge commit 合并（绝不 squash）**，annotated tag 固定在发布提交上。Windows x64 NSIS 只发布安装器、blockmap、`latest.yml` 和 SHA256 清单。
@@ -50,6 +50,12 @@
 ```
 
 ## Memory Entries
+
+### 2026-12-14 - 桌面歌词与 Windows 托盘
+
+- `public/desktop-lyrics.html` 保持字面原色，透明度只应用一次。固定模式保留淡入，逐字高亮与滚动共用宿主进度。补到的译文不重启原文，同文重唱和回拖需要释放单向滚动限制。详见 `docs/DESKTOP_LYRICS_VISUAL.md`。
+- `desktop/main.js` 只在关闭到托盘时移除主窗口任务栏按钮。普通最小化保留按钮，系统直接还原也要恢复按钮并收起迷你播放器。保留两类辅助窗口的工具窗口样式。
+- `scripts/verify-desktop-windows.js` 在 GitHub 托管的 Windows 临时桌面验证原生窗口状态。该测试不读取用户配置，也不检查任务管理器的人工分组视图。
 
 ### 2026-12-12 - Electron 45.7.0 升级与历史文档归档
 

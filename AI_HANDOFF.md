@@ -2,10 +2,9 @@
 
 这个文件是给后续接管本工作区的 AI 看的。每次完成一个任务后，都要更新本文件的「已完成工作日志」和「未完成/待确认事项」，让下一位接手者能快速知道用户偏好、当前状态和最近做过什么。
 
-## 当前权威入口（2026-12-12）
+## 当前权威入口（2026-12-14）
 
-- **已发布最新版：`v2.9.4`**（PR #217 merge `ab752cf5`，tag `v2.9.4` 指向 `858b562b`，修复中文歌词英译出现 `//` 的问题）。
-- **当前维护进展**：Electron 运行时已升级至 `45.7.0`（`npm run audit:security` 高危/严重漏洞 0）；`RELEASE.md`、`docs/PROJECT_MEMORY.md`、`AGENTS.md`、`AI_HANDOFF.md` 历史长日志已无损归档至 `docs/archive/`，`docs/HANDOFF_NEXT_CHAT.md` 已刷新至当前基线。
+- 当前源码为 `v2.9.6`，承接 `codex/desktop-lyrics-task-grouping` 的 `3fdc9bee`。上版 `v2.9.5` 已通过 PR #218 合并并于 2026-12-12 公开。公开版本请核对 [GitHub Latest](https://github.com/oirge/Mineradio/releases/latest)。
 - **仓库与身份**：远端以 `https://github.com/oirge/Mineradio.git` 为准；安装身份 `com.mineradio.desktop.oirge`（`Mineradio 二创` / `Mineradio-oirge`），用户数据目录 `%APPDATA%\Mineradio-oirge` 不可变更。
 - **历史日志归档**：2026-06 至 2026-11 的完整会话与发布日志已归档至 `docs/archive/AI_HANDOFF_ARCHIVE.md`。
 
@@ -71,6 +70,12 @@
 
 ## 已完成工作日志
 
+### 2026-12-14（v2.9.6 桌面歌词与托盘恢复）
+
+- 修复重复透明度、同文重唱和句内回拖后停在末尾的问题，保留迟到译文的原文进度，降低小字光晕。两档宽度、三种对齐、普通及逐字时间轴共 12 组浏览器复验通过。
+- Windows 收进托盘时保持主窗口最小化并移除任务栏按钮。补齐系统还原、直接显示和全屏还原路径。新增独立的 Windows 原生窗口检查。
+- 在万首队列中复现了 Tab 跨行后自动居中动画把焦点从目标行拉回页面的问题。主动定位应终止同一列表的滚动动画，保留其余动效。Windows 测试由父进程在 Electron 退出后清理隔离目录，视频验收逐次检查隐藏导出页发出的纯视频请求。玻璃截图定位与截图共用原有 30 秒预算。
+
 ### 2026-12-12（Electron 45.7.0 升级 + 历史文档归档）
 
 - 升级 `electron` 从 `43.9.1` 至 `45.7.0`（`--save-exact`），完成依赖树安全审计（`npm run audit:security` 通过，高危/严重 0）。
@@ -79,7 +84,7 @@
 
 ## 未完成/待确认事项
 
-- 待用户确认是否将本次 `chore/electron-45-and-doc-archive` 改动合并到 `main` / 发布新版，以及是否继续推进 Folia 直启按需加载 Three.js 等后续优化。
+- 原生窗口样式检查无法替代各版 Windows 任务管理器和 Alt+Tab 的人工观察。未经要求不要操作本机安装版或用户曲库。
 
 ## 每次任务完成后的固定动作
 

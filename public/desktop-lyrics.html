@@ -22,14 +22,8 @@
       --lyric-align:center;
       --lyric-edge-width:92px;
       --lyric-mask-edge-width:92px;
-      --lyric-vertical-feather:46px;
-      --lyric-css-beat-glow:0px;
-      --lyric-shadow-soft:rgba(156,255,223,.44);
-      --lyric-shadow-glow:rgba(156,255,223,.34);
-      --lyric-shadow-hot:rgba(255,240,184,.32);
-      --lyric-edge:rgba(4,6,12,.42);
-      --lyric-drop:rgba(156,255,223,.38);
-      --lyric-drop-paused:rgba(156,255,223,.22);
+      --lyric-edge:4,6,12;
+      --lyric-feather-color:4,6,12;
     }
     html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent;user-select:none}
     body{opacity:0;transition:opacity .22s ease;-webkit-app-region:no-drag}
@@ -40,15 +34,12 @@
       position:relative;
       z-index:3;
       max-width:calc(100vw - 24px);
-      padding:104px 86px 94px;
+      padding:104px 0 94px;
       box-sizing:border-box;
       pointer-events:auto;
       cursor:default;
-      transform-style:preserve-3d;
       transform-origin:center;
-      will-change:transform,filter;
       contain:layout style;
-      backface-visibility:hidden;
       -webkit-app-region:no-drag;
     }
     body.unlocked .stage{cursor:move}
@@ -68,25 +59,28 @@
       isolation:isolate;
       -webkit-mask-image:linear-gradient(90deg,transparent 0,#000 var(--lyric-mask-edge-width),#000 calc(100% - var(--lyric-mask-edge-width)),transparent 100%);
       mask-image:linear-gradient(90deg,transparent 0,#000 var(--lyric-mask-edge-width),#000 calc(100% - var(--lyric-mask-edge-width)),transparent 100%);
-      filter:drop-shadow(0 1px 2.4px rgba(4,6,12,.58)) drop-shadow(0 0 4.8px rgba(4,6,12,.30));
-      transform:translateZ(0);
-      will-change:transform,filter;
+      /* Shadow the finished glyphs, never paint a text shadow over the clipped progress fill. */
+      filter:drop-shadow(0 0 .85px rgba(var(--lyric-edge),.96)) drop-shadow(0 1px 1.8px rgba(var(--lyric-feather-color),.76));
     }
     body.unlocked .stage.hint-visible .lyric-viewport{pointer-events:auto;cursor:move;-webkit-app-region:no-drag}
     .lyric-scroll{
-      display:inline-block;
-      transform:translate3d(var(--lyric-scroll-x),0,0) scaleX(var(--lyric-fit-x));
-      transform-origin:var(--lyric-align);
+      display:flow-root;
+      width:max-content;
+    }
+    .lyric-scroll.scrolling{
+      justify-self:start;
+      transform:translateX(var(--lyric-scroll-x)) scaleX(var(--lyric-fit-x));
+      transform-origin:left center;
       will-change:transform;
-      backface-visibility:hidden;
     }
     .line{
       position:relative;
       z-index:2;
-      display:inline-grid;
+      display:grid;
+      grid-template-columns:minmax(0,1fr);
       justify-items:var(--lyric-align);
       max-width:none;
-      color:#fff;
+      color:var(--lyric-primary);
       font-family:var(--lyric-font);
       font-size:var(--lyric-size);
       font-weight:var(--lyric-weight);
@@ -98,22 +92,13 @@
       text-overflow:clip;
       padding:.20em .12em .34em;
       margin:-.20em -.12em -.34em;
-      filter:none;
       opacity:0;
-      transform:translate3d(0,0,0);
       transform-origin:center;
-      backface-visibility:hidden;
-      will-change:opacity,filter,transform;
     }
     .lyric-original{
-      background:linear-gradient(90deg,var(--lyric-primary),var(--lyric-primary));
-      -webkit-background-clip:text;
-      background-clip:text;
-      -webkit-text-fill-color:transparent;
-      -webkit-text-stroke:.18px rgba(255,255,255,.72);
-      paint-order:stroke fill;
-      text-shadow:0 0 1px rgba(255,255,255,.34),0 0 calc(6px + var(--lyric-css-beat-glow)) var(--lyric-shadow-soft),0 0 calc(14px + var(--lyric-css-beat-glow)) var(--lyric-shadow-glow);
-      will-change:background;
+      white-space:pre;
+      padding-block:.12em;
+      margin-block:-.12em;
     }
     .lyric-translation{
       display:-webkit-box;
@@ -121,12 +106,9 @@
       -webkit-line-clamp:var(--lyric-subtitle-lines,2);
       max-width:var(--lyric-subtitle-width);
       font-size:var(--lyric-subtitle-size,var(--lyric-size));
+      line-height:var(--lyric-subtitle-line-height,1.16);
       overflow:hidden;
       overflow-wrap:anywhere;
-      color:var(--lyric-primary);
-      -webkit-text-stroke:.18px rgba(255,255,255,.72);
-      paint-order:stroke fill;
-      text-shadow:0 0 1px rgba(255,255,255,.34),0 0 6px var(--lyric-shadow-soft),0 0 14px var(--lyric-shadow-glow);
     }
     .lyric-translation[hidden]{display:none}
     body.highlight .lyric-original,body.flowing .lyric-original{
@@ -139,10 +121,10 @@
         var(--lyric-primary) 100%);
       -webkit-background-clip:text;
       background-clip:text;
+      -webkit-text-fill-color:transparent;
     }
-    .line.in{animation:lyr-in 820ms cubic-bezier(.16,.84,.32,1.02) forwards}
-    body.stable .line.in{animation:lyr-in-stable 420ms cubic-bezier(.2,.8,.2,1) forwards}
-    body.paused .line{filter:none;opacity:.84}
+    .line.in{opacity:1;animation:lyr-in 560ms cubic-bezier(.16,.84,.32,1.02)}
+    body.stable .line.in{animation:lyr-in-stable 200ms ease-out}
     .lock-hint{
       position:absolute;
       z-index:4;
@@ -284,13 +266,13 @@
     .stage.hint-below .lock-hint{transform:translateX(-50%) translateY(8px) scale(.92)}
     .stage.hint-below.hint-visible .lock-hint{transform:translateX(-50%) translateY(0) scale(1)}
     @keyframes lyr-in{
-      0%{opacity:0;transform:translate3d(0,32px,-120px) rotateX(24deg) rotateY(-18deg) scale(.78);filter:blur(12px)}
-      58%{opacity:1;filter:blur(0)}
-      100%{opacity:1;transform:translate3d(0,0,0) rotateX(0deg) rotateY(0deg) scale(1);filter:blur(0)}
+      0%{opacity:0;transform:translate3d(0,24px,-120px) rotateX(24deg) rotateY(-18deg) scale(.84)}
+      48%{opacity:1}
+      100%{opacity:1;transform:none}
     }
     @keyframes lyr-in-stable{
-      0%{opacity:0;transform:translate3d(0,0,0) scale(.985);filter:blur(4px)}
-      100%{opacity:1;transform:translate3d(0,0,0) scale(1);filter:blur(0)}
+      from{opacity:0}
+      to{opacity:1}
     }
   </style>
 </head>
@@ -363,8 +345,6 @@
     var lastHotBoundsSignature = '';
     var lastProgressVar = '';
     var lastStageTransform = '';
-    var lastStageFilter = '';
-    var lastBeatGlowVar = '';
     var lastScrollX = '';
     var overlayRenderPaused = document.hidden === true;
     var overlayDrawFrame = null;
@@ -373,6 +353,8 @@
     var lastLineRectKey = '';
     var glyphWidthCache = Object.create(null);
     var glyphWidthCacheKeys = [];
+    var glowTextLayout = null;
+    var GLOW_TEXT_MAX_ALPHA = .42;
     var normalizedDesktopTextSource = null;
     var normalizedDesktopTextRows = '';
     var normalizedDesktopTextValue = 'Mineradio';
@@ -389,7 +371,7 @@
     var DESKTOP_LYRICS_GLOW_MAX = .85;
     var DESKTOP_LYRICS_GLOW_STEP = .05;
     var glowRequestSequence = 0;
-    var scrollState = { needed:false, overflow:0, limit:0, offset:0, dir:-1, holdUntil:0, lastAt:0 };
+    var scrollState = { needed:false, limit:0, offset:0, holdUntil:0, progressPeak:0 };
     var particles = [];
     var live = { solar:0, beat:0, bass:0, scale:1, glow:0, spark:0, lift:0 };
     var state = {
@@ -471,17 +453,9 @@
       } catch (e) {}
       return { r:255, g:255, b:255, a:1 };
     }
-    function liftedLyricColor(color, fallback, minLum) {
-      var c = parseCssColor(color, fallback);
-      var lum = (c.r * 0.299 + c.g * 0.587 + c.b * 0.114) / 255;
-      var floor = minLum == null ? .34 : minLum;
-      if (lum < floor) {
-        var lift = Math.round((floor - lum) * 255);
-        c.r = Math.min(255, c.r + lift);
-        c.g = Math.min(255, c.g + lift);
-        c.b = Math.min(255, c.b + lift);
-      }
-      return 'rgb(' + c.r + ',' + c.g + ',' + c.b + ')';
+    function lyricEdgeColor(color) {
+      var c = parseCssColor(color, '#ffffff');
+      return c.r * .299 + c.g * .587 + c.b * .114 < 128 ? '248,250,255' : '4,6,12';
     }
     function normalizeLyricColor(color, fallback) {
       var c = parseCssColor(color, fallback);
@@ -766,21 +740,21 @@
       lastLineRectKey = '';
       fitLyricText(true);
     }
-    function measureLineWidth(fontSize) {
+    function measureLineWidth(fontSize, rows) {
       ctx.save();
       ctx.font = state.fontWeight + ' ' + fontSize + 'px ' + state.fontFamily;
-      var rows = (lastText || 'Mineradio').split(/\n/).filter(Boolean);
-      if (!rows.length) rows = ['Mineradio'];
+      rows = rows || (lastText || 'Mineradio').split('\n');
       var width = 1;
       rows.forEach(function(text){
-        var rowWidth = ctx.measureText(text).width + Math.max(0, Array.from(text).length - 1) * fontSize * state.letterSpacing;
+        var rowWidth = ctx.measureText(text).width;
+        if (state.letterSpacing) rowWidth += Math.max(0, Array.from(text).length - 1) * fontSize * state.letterSpacing;
         width = Math.max(width, rowWidth);
       });
       ctx.restore();
       return Math.max(1, width);
     }
     function currentLyricLineCount() {
-      return Math.max(1, lastText.split(/\n/).filter(Boolean).length);
+      return lastText.indexOf('\n') < 0 ? 1 : 2;
     }
     function lyricScrollInitialHoldMs() {
       return Math.round(clamp(state.progressSpan * 130, 140, 520, 320));
@@ -810,6 +784,7 @@
       ].join('|');
       if (!force && nextLayoutKey === layoutKey) return;
       layoutKey = nextLayoutKey;
+      var rows = (lastText || 'Mineradio').split('\n');
       stage.style.width = safeWidth + 'px';
       stage.style.maxWidth = safeWidth + 'px';
       lyricViewport.style.width = viewportWidth + 'px';
@@ -821,49 +796,59 @@
       var maxScrollableWidth = readableWidth * 1.76;
       var rowCount = currentLyricLineCount();
       for (var i = 0; i < 24; i++) {
-        var width = measureLineWidth(size);
+        var width = measureLineWidth(size, rows);
         var height = size * state.lineHeight * rowCount;
         if ((width <= maxScrollableWidth && height <= maxHeight) || size <= minSize) break;
         size = Math.max(minSize, size - Math.max(1.25, size * .062));
       }
-      var measuredWidth = measureLineWidth(size);
+      renderedFontSize = Math.round(size);
+      setRootVar('--lyric-size', renderedFontSize + 'px');
+      setRootVar('--lyric-letter-spacing', (renderedFontSize * state.letterSpacing).toFixed(2) + 'px');
+      // Use the actual shaped width at the rounded CSS font size, independent of the subtitle.
+      var measuredWidth = lyricScroller.offsetWidth;
+      var glowKey = [lastText, measuredWidth, renderedFontSize, state.fontWeight, state.fontFamily,
+        state.letterSpacing, state.lineHeight, state.align].join('|');
+      if (!glowTextLayout || glowTextLayout.key !== glowKey) {
+        glowTextLayout = { key:glowKey, rows:rows, width:measuredWidth, mask:null, color:'' };
+      }
       var maxRenderedWidth = readableWidth * 1.82;
       if (measuredWidth > maxRenderedWidth) {
         fitScaleX = clamp(maxRenderedWidth / measuredWidth, .72, 1, 1);
       }
       var scaledWidth = measuredWidth * fitScaleX;
       var travelWidth = Math.max(0, scaledWidth - clearWidth);
-      var clearTailMargin = Math.max(58, Math.min(edgeWidth * 1.18, size * 1.08));
-      var centeredTailLimit = scaledWidth > clearWidth * 1.28 ? Math.max(0, scaledWidth / 2 - clearWidth * .18) : 0;
-      scrollState.limit = travelWidth > 0 ? Math.max(travelWidth / 2 + clearTailMargin, centeredTailLimit) : 0;
-      scrollState.overflow = scrollState.limit * 2;
+      scrollState.limit = travelWidth;
       scrollState.needed = travelWidth > Math.max(16, size * .18);
+      lyricScroller.classList.toggle('scrolling', scrollState.needed);
       var maskEdgeWidth = scrollState.needed ? Math.round(clamp(edgeWidth * .44, 26, 58, 42)) : edgeWidth;
+      // Fade the light along with the scrolled glyphs, including on narrow displays.
+      var inset = Math.max(0, (innerWidth - viewportWidth) / 2);
+      var fadeEnd = inset + maskEdgeWidth;
+      canvas.style.maskImage = scrollState.needed
+        ? 'linear-gradient(90deg, transparent ' + inset + 'px, #000 ' + fadeEnd + 'px, #000 calc(100% - ' + fadeEnd + 'px), transparent calc(100% - ' + inset + 'px))'
+        : 'none';
       if (!scrollState.needed) {
         scrollState.offset = 0;
-        scrollState.dir = -1;
         scrollState.holdUntil = 0;
-        scrollState.lastAt = 0;
       } else {
-        var limit = scrollState.limit || scrollState.overflow / 2;
+        var limit = scrollState.limit;
         if (!isFinite(scrollState.offset) || Math.abs(scrollState.offset) > limit + 8) {
           scrollState.offset = 0;
-          scrollState.dir = -1;
           scrollState.holdUntil = performance.now() + lyricScrollInitialHoldMs();
         }
       }
-      renderedFontSize = Math.round(size);
-      setRootVar('--lyric-size', renderedFontSize + 'px');
-      setRootVar('--lyric-vertical-feather', Math.round(clamp(renderedFontSize * .92, 38, 72, 46)) + 'px');
-      setRootVar('--lyric-letter-spacing', (renderedFontSize * state.letterSpacing).toFixed(2) + 'px');
+      // Bound the combined additive light, including the brightest beat, more tightly for small type.
+      canvas.style.opacity = String(clamp(renderedFontSize / 115, .18, .48, .48));
       setRootVar('--lyric-fit-x', fitScaleX.toFixed(4));
       setRootVar('--lyric-mask-edge-width', maskEdgeWidth + 'px');
       if (lastTranslationText) {
         // Fit the subtitle within the remaining height without resizing or scrolling the original.
         setRootVar('--lyric-subtitle-width', readableWidth + 'px');
-        var subtitleHeight = Math.max(24, innerHeight - 78 - lyricOriginal.offsetHeight);
-        var subtitleSize = Math.min(renderedFontSize, Math.floor(subtitleHeight / state.lineHeight));
-        var subtitleRows = Math.max(1, Math.min(2, Math.floor(subtitleHeight / (subtitleSize * state.lineHeight))));
+        var subtitleHeight = Math.max(24, innerHeight - 78 - lyricScroller.offsetHeight);
+        var subtitleLineHeight = Math.max(1.16, state.lineHeight);
+        var subtitleSize = Math.min(renderedFontSize, Math.floor(subtitleHeight / subtitleLineHeight));
+        var subtitleRows = Math.max(1, Math.min(2, Math.floor(subtitleHeight / (subtitleSize * subtitleLineHeight))));
+        setRootVar('--lyric-subtitle-line-height', String(subtitleLineHeight));
         setRootVar('--lyric-subtitle-size', subtitleSize + 'px');
         setRootVar('--lyric-subtitle-lines', String(subtitleRows));
       }
@@ -884,8 +869,7 @@
         }
         return;
       }
-      var limit = Math.max(0, scrollState.limit || scrollState.overflow / 2);
-      scrollState.lastAt = nowMs;
+      var limit = scrollState.limit;
       if (limit > 0) {
         var p = clamp(progress == null ? state.progress : progress, 0, 1, 0);
         var rawP = currentRawProgress();
@@ -923,16 +907,21 @@
       var translation = state.showTranslation && normalizedTranslationText !== text ? normalizedTranslationText : '';
       var lineChanged = text !== lastText;
       var translationChanged = translation !== lastTranslationText;
+      // Compare host samples, not the locally extrapolated highlight. A small correction
+      // is harmless, but a repeated line or a backward seek must release the one-way scroll.
+      if (lineChanged || scrollState.progressPeak - state.progress > .03) {
+        scrollState.progressPeak = state.progress;
+        progressText = text;
+        displayedProgress = state.progress;
+        scrollState.offset = 0;
+        scrollState.holdUntil = performance.now() + lyricScrollInitialHoldMs();
+      } else if (state.progress > scrollState.progressPeak) {
+        scrollState.progressPeak = state.progress;
+      }
       if (!lineChanged && !translationChanged) return;
       // A subtitle can arrive mid-line without changing the original's timing or entry animation.
       if (lineChanged) {
         lastText = text;
-        progressText = text;
-        displayedProgress = state.progress;
-        scrollState.offset = 0;
-        scrollState.dir = -1;
-        scrollState.holdUntil = performance.now() + lyricScrollInitialHoldMs();
-        scrollState.lastAt = 0;
         lyricOriginal.textContent = text;
         line.setAttribute('data-text', text);
         glyphWidthCache = Object.create(null);
@@ -1003,7 +992,8 @@
     }
     function lyricInteractionBounds() {
       var viewportRect = lyricViewport.getBoundingClientRect();
-      var textRect = lyricOriginal.getBoundingClientRect();
+      // The original has paint padding for tall glyphs. Keep it out of the drag and click-through area.
+      var textRect = lyricScroller.getBoundingClientRect();
       if (!textRect || textRect.right <= textRect.left || textRect.bottom <= textRect.top) {
         textRect = line.getBoundingClientRect();
       }
@@ -1207,12 +1197,10 @@
       setRootVar('--lyric-secondary', state.displayColors.secondary);
       setRootVar('--lyric-highlight', state.displayColors.highlight);
       setRootVar('--lyric-glow', state.displayColors.glow);
-      setRootVar('--lyric-shadow-soft', colorWithAlpha(state.displayColors.primary, .36));
-      setRootVar('--lyric-shadow-glow', colorWithAlpha(state.displayColors.primary, .28));
-      setRootVar('--lyric-shadow-hot', colorWithAlpha(state.displayColors.highlight, .28));
-      setRootVar('--lyric-edge', 'rgba(4,6,12,.42)');
-      setRootVar('--lyric-drop', colorWithAlpha(state.displayColors.primary, .26));
-      setRootVar('--lyric-drop-paused', colorWithAlpha(state.displayColors.primary, .18));
+      var edge = lyricEdgeColor(state.displayColors.primary);
+      var flowing = state.lyricGlow === true && state.lyricGlowStrength > 0 && state.playing === true;
+      setRootVar('--lyric-edge', edge);
+      setRootVar('--lyric-feather-color', state.highlightFollow === true || flowing ? lyricEdgeColor(state.displayColors.highlight) : edge);
       setRootVar('--lyric-font', state.fontFamily || 'Inter,"Noto Sans SC","PingFang SC","Microsoft YaHei",Arial,sans-serif');
       setRootVar('--lyric-weight', String(state.fontWeight));
       setRootVar('--lyric-line-height', String(state.lineHeight));
@@ -1224,7 +1212,8 @@
       document.body.classList.toggle('paused', !state.playing);
       document.body.classList.toggle('stable', state.stable === true);
       document.body.classList.toggle('highlight', state.highlightFollow === true);
-      document.body.classList.toggle('flowing', state.lyricGlow === true && state.playing === true);
+      document.body.classList.toggle('flowing', flowing);
+      // Apply the user's opacity once, after the text and light have been composited.
       document.body.style.opacity = state.enabled ? String(clamp(state.opacity, .28, 1, .92)) : '0';
       syncLockClasses();
       // 从锁定跳到解锁（左键/中键命中热区解锁，或主界面切换）：立即唤出控制栏，
@@ -1280,11 +1269,13 @@
       }
       return glyphs;
     }
-    function drawCanvasText(text, x, y, fontSize, spacing, stroke) {
+    function drawCanvasText(text, x, y, fontSize, spacing, stroke, brush) {
+      brush = brush || ctx;
       text = String(text || '');
-      if (!spacing || text.length < 2) {
-        if (stroke) ctx.strokeText(text, x, y);
-        else ctx.fillText(text, x, y);
+      if (!spacing || text.length < 2 || 'letterSpacing' in brush) {
+        if ('letterSpacing' in brush) brush.letterSpacing = spacing.toFixed(2) + 'px';
+        if (stroke) brush.strokeText(text, x, y);
+        else brush.fillText(text, x, y);
         return;
       }
       var key = text + '|' + fontSize + '|' + state.fontWeight + '|' + state.fontFamily + '|' + spacing.toFixed(2);
@@ -1297,7 +1288,7 @@
         var glyphs = canvasTextGlyphs(text);
         entry = { glyphs:glyphs, widths:new Array(glyphs.length), total:0 };
         for (var i = 0; i < glyphs.length; i++) {
-          entry.widths[i] = ctx.measureText(glyphs[i]).width;
+          entry.widths[i] = brush.measureText(glyphs[i]).width;
           entry.total += entry.widths[i];
           if (i < glyphs.length - 1) entry.total += spacing;
         }
@@ -1305,14 +1296,15 @@
         glyphWidthCache[key] = entry;
       }
       var chars = entry.glyphs;
-      var cursor = x - entry.total / 2;
-      ctx.textAlign = 'left';
+      var align = brush.textAlign;
+      var cursor = x - (align === 'left' ? 0 : align === 'right' ? entry.total : entry.total / 2);
+      brush.textAlign = 'left';
       for (var c = 0; c < chars.length; c++) {
-        if (stroke) ctx.strokeText(chars[c], cursor, y);
-        else ctx.fillText(chars[c], cursor, y);
+        if (stroke) brush.strokeText(chars[c], cursor, y);
+        else brush.fillText(chars[c], cursor, y);
         cursor += entry.widths[c] + (c < chars.length - 1 ? spacing : 0);
       }
-      ctx.textAlign = 'center';
+      brush.textAlign = align;
     }
     function updateMotion(now, offline) {
       var glowStrength = state.lyricGlow ? state.lyricGlowStrength : 0;
@@ -1341,29 +1333,19 @@
       var motionSolar = cinemaBinding ? live.solar : 0;
       var motionBass = cinemaBinding ? live.bass : 0;
       var targetLift = (!stableLock && cinemaBinding) ? Math.min(22, motionBeat * 18 + motionSolar * 5.2 + motionBass * 4.4) : 0;
-      live.lift += (targetLift - live.lift) * (targetLift > live.lift ? .46 : (stableLock ? .42 : .16));
+      live.lift = stableLock ? 0 : live.lift + (targetLift - live.lift) * (targetLift > live.lift ? .46 : .16);
       var floatY = stableLock ? 0 : (Math.sin(now * 1.08) * -9.8 + Math.sin(now * 2.10 + .7) * 3.1);
       var floatX = stableLock ? 0 : (Math.sin(now * .70 + .4) * 6.2 + Math.sin(now * 1.18 + 1.1) * 2.6);
       var bobY = floatY - live.lift;
       var bobX = stableLock ? 0 : (floatX + Math.sin(now * 1.55) * motionBeat * 3.4);
       var rotX = stableLock ? 0 : (Math.sin(now * .86 + .2) * 3.25 - motionBeat * .92);
       var rotY = stableLock ? 0 : (Math.sin(now * .74 + 1.3) * -2.75 + motionBeat * .34);
-      var scale = stableLock ? (1 + motionBeat * .028 + motionSolar * .012) : (1 + motionBeat * .115 + motionSolar * .034 + motionBass * .026);
-      live.scale += (scale - live.scale) * (scale > live.scale ? .46 : .16);
-      var nextTransform = 'translate3d(' + bobX.toFixed(2) + 'px,' + bobY.toFixed(2) + 'px,0) rotateX(' + rotX.toFixed(3) + 'deg) rotateY(' + rotY.toFixed(3) + 'deg) scale(' + live.scale.toFixed(4) + ')';
+      var scale = 1 + motionBeat * .115 + motionSolar * .034 + motionBass * .026;
+      live.scale = stableLock ? 1 : live.scale + (scale - live.scale) * (scale > live.scale ? .46 : .16);
+      var nextTransform = stableLock ? 'none' : 'translate3d(' + bobX.toFixed(2) + 'px,' + bobY.toFixed(2) + 'px,0) rotateX(' + rotX.toFixed(3) + 'deg) rotateY(' + rotY.toFixed(3) + 'deg) scale(' + live.scale.toFixed(4) + ')';
       if (nextTransform !== lastStageTransform) {
         lastStageTransform = nextTransform;
         stage.style.transform = nextTransform;
-      }
-      var nextFilter = 'brightness(' + (1.04 + motionBeat * .12 + motionSolar * .05).toFixed(3) + ') saturate(' + (1.08 + motionBeat * .10).toFixed(3) + ')';
-      if (nextFilter !== lastStageFilter) {
-        lastStageFilter = nextFilter;
-        stage.style.filter = nextFilter;
-      }
-      var nextBeatGlow = (state.lyricGlow ? clamp(motionBeat * 8 + motionSolar * 3, 0, 12, 0) : 0).toFixed(2) + 'px';
-      if (nextBeatGlow !== lastBeatGlowVar) {
-        lastBeatGlowVar = nextBeatGlow;
-        setRootVar('--lyric-css-beat-glow', nextBeatGlow);
       }
     }
     function drawAura(rect, motion) {
@@ -1374,7 +1356,7 @@
       var ry = Math.max(rect.height * 1.02, 66) * (1 + live.solar * .10 + live.beat * .08);
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
-      ctx.globalAlpha = clamp(state.opacity * 1.18, .28, 1, 1);
+      ctx.globalAlpha = Math.min(.72, motion.glowDrive * .65);
       ctx.translate(cx, cy);
       ctx.scale(rx, ry);
       var g = ctx.createRadialGradient(0,0,0,0,0,1);
@@ -1390,13 +1372,13 @@
       ctx.restore();
     }
     function drawHighlightBloom(rect, progress) {
-      if (!state.lyricGlow || state.playing !== true) return;
+      if (!state.lyricGlow || state.lyricGlowStrength <= 0 || state.playing !== true) return;
       var p = clamp(progress, 0, 1, 0);
       var x = rect.left + rect.width * p;
       var y = rect.top + rect.height * .50 - live.lift * .10;
       var rx = Math.max(42, Math.min(150, renderedFontSize * (1.05 + live.beat * .32)));
       var ry = Math.max(24, Math.min(82, renderedFontSize * (.42 + live.beat * .18)));
-      var alpha = clamp(.52 + live.solar * .28 + live.beat * .34, .34, .92) * clamp(state.opacity, .28, 1, .92);
+      var alpha = Math.min(.82, (.48 + live.solar * .22 + live.beat * .28) * state.lyricGlowStrength * 2);
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
       ctx.globalAlpha = alpha;
@@ -1412,40 +1394,73 @@
       ctx.fill();
       ctx.restore();
     }
-    function drawGlowText(rect, motion) {
-      if (!state.lyricGlow || motion.glowStrength <= 0) return;
-      var target = Math.min(1.50, (0.42 + live.solar * .90 + live.beat * .50) * Math.min(2.8, Math.max(.95, motion.glowDrive * 1.25)));
-      live.glow += (target - live.glow) * (target > live.glow ? .11 : .06);
-      if (live.glow <= .004) return;
-      var text = lastText || 'Mineradio';
-      var cx = rect.left + rect.width / 2;
-      var cy = rect.top + rect.height / 2;
+    // Rasterize only the blurred light. The crisp foreground stays in the DOM at display resolution.
+    function buildGlowTextMask(layout) {
+      var padding = 160;
+      var width = Math.min(3072 - padding * 2, layout.width);
+      var rowHeight = renderedFontSize * state.lineHeight;
+      var mask = document.createElement('canvas');
+      mask.width = width + padding * 2;
+      mask.height = Math.ceil(rowHeight * layout.rows.length) + padding * 2;
+      var brush = mask.getContext('2d');
+      if (!brush) return null;
+      var x = state.align === 'left' ? 0 : state.align === 'right' ? layout.width : layout.width / 2;
       var spacing = renderedFontSize * state.letterSpacing;
-      var hotMix = Math.max(0, Math.min(1, live.solar * 1.05 + live.beat * .18));
-      var color = hotMix > .42 ? state.displayColors.highlight : state.displayColors.glow;
-      ctx.save();
-      ctx.globalCompositeOperation = 'lighter';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.font = state.fontWeight + ' ' + renderedFontSize + 'px ' + state.fontFamily;
-      ctx.translate(cx, cy);
-      ctx.scale(fitScaleX * live.scale, live.scale);
+      brush.save();
+      brush.globalCompositeOperation = 'lighter';
+      brush.textAlign = state.align;
+      brush.textBaseline = 'middle';
+      brush.font = state.fontWeight + ' ' + renderedFontSize + 'px ' + state.fontFamily;
+      brush.translate(padding, mask.height / 2);
+      brush.scale(width / layout.width, 1);
+      brush.lineJoin = 'round';
       for (var i = 0; i < GLOW_TEXT_LAYERS.length; i++) {
         var layer = GLOW_TEXT_LAYERS[i];
-        ctx.save();
-        ctx.filter = layer.filter;
-        ctx.globalAlpha = live.glow * layer.alpha * clamp(state.opacity, .28, 1, .92);
-        ctx.fillStyle = color;
-        ctx.strokeStyle = color;
-        ctx.lineWidth = Math.max(layer.minStroke, renderedFontSize * layer.strokeFactor);
-        ctx.lineJoin = 'round';
-        drawCanvasText(text, 0, 0, renderedFontSize, spacing, true);
-        drawCanvasText(text, 0, 0, renderedFontSize, spacing, false);
-        ctx.restore();
+        brush.filter = layer.filter;
+        brush.globalAlpha = GLOW_TEXT_MAX_ALPHA * layer.alpha;
+        brush.lineWidth = Math.max(layer.minStroke, renderedFontSize * layer.strokeFactor);
+        for (var row = 0; row < layout.rows.length; row++) {
+          var y = (row - (layout.rows.length - 1) / 2) * rowHeight;
+          drawCanvasText(layout.rows[row], x, y, renderedFontSize, spacing, true, brush);
+          drawCanvasText(layout.rows[row], x, y, renderedFontSize, spacing, false, brush);
+        }
       }
+      brush.restore();
+      return { canvas:mask, brush:brush, width:width };
+    }
+    function drawGlowText(rect, motion) {
+      var layout = glowTextLayout;
+      if (!state.lyricGlow || motion.glowStrength <= 0 || !layout || layout.width <= 0) {
+        live.glow = 0;
+        return;
+      }
+      var target = Math.min(GLOW_TEXT_MAX_ALPHA, (.18 + live.solar * .20 + live.beat * .12) * motion.glowDrive);
+      live.glow += (target - live.glow) * (target > live.glow ? .11 : .06);
+      if (live.glow <= .004) return;
+      if (!layout.mask) layout.mask = buildGlowTextMask(layout);
+      var mask = layout.mask;
+      if (!mask) return;
+      var color = live.solar * 1.05 + live.beat * .18 > .42 ? state.displayColors.highlight : state.displayColors.glow;
+      if (layout.color !== color) {
+        // The normalized colors are opaque, so source-in preserves the cached alpha on every beat.
+        mask.brush.globalCompositeOperation = 'source-in';
+        mask.brush.fillStyle = color;
+        mask.brush.fillRect(0, 0, mask.canvas.width, mask.canvas.height);
+        layout.color = color;
+      }
+      var w = mask.canvas.width * rect.width / mask.width;
+      var h = mask.canvas.height * live.scale;
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = live.glow / GLOW_TEXT_MAX_ALPHA;
+      ctx.drawImage(mask.canvas, rect.left + (rect.width - w) / 2, rect.top + (rect.height - h) / 2, w, h);
       ctx.restore();
     }
     function drawParticles(rect, motion, now) {
+      if (motion.glowStrength <= 0) {
+        live.spark = 0;
+        return;
+      }
       var target = state.lyricGlow && state.lyricGlowParticles ? Math.min(.50, (.12 + live.solar * .18 + live.beat * .16) * Math.min(1.7, motion.glowDrive)) : 0;
       live.spark += (target - live.spark) * (target > live.spark ? .14 : .08);
       if (live.spark <= .006) return;
@@ -1454,6 +1469,8 @@
       var height = Math.max(74, rect.height * 1.34);
       var cx = rect.left + rect.width / 2;
       var cy = rect.top + rect.height / 2 + Math.sin(now * .55) * 3.5;
+      var coreColor = colorWithAlpha(state.displayColors.highlight, .96);
+      var outerColor = colorWithAlpha(state.displayColors.glow, .68);
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
       for (var i=0;i<particles.length;i++) {
@@ -1469,10 +1486,10 @@
         var tw = Math.pow(.5 + .5 * Math.sin(now * (.7 + rand(p.seed) * .4) + p.seed), 4);
         var r = Math.max(.7, p.size * (.75 + edge * 1.45 + tw * .85 + live.beat * .55));
         var grad = ctx.createRadialGradient(x,y,0,x,y,r*4.5);
-        grad.addColorStop(0, colorWithAlpha(state.displayColors.highlight, .96));
-        grad.addColorStop(.34, colorWithAlpha(state.displayColors.glow, .68));
+        grad.addColorStop(0, coreColor);
+        grad.addColorStop(.34, outerColor);
         grad.addColorStop(1, 'rgba(0,0,0,0)');
-        ctx.globalAlpha = live.spark * (0.16 + edge * .44 + tw * .24) * clamp(state.opacity, .28, 1, .92);
+        ctx.globalAlpha = live.spark * (0.16 + edge * .44 + tw * .24);
         ctx.fillStyle = grad;
         ctx.beginPath();
         ctx.arc(x,y,r*4.5,0,Math.PI*2);

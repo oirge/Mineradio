@@ -4,7 +4,7 @@
 
 Mineradio 是 Windows Electron 桌面音乐播放器，核心体验包括本地曲库、播放、歌单、多格式歌词与翻译、3D 歌单架、粒子视觉预设、Folia 嵌入界面、DIY 视觉控制台、视频导出和 GitHub 自动更新。
 
-- 当前已发布基线：`v2.9.4`（2026-12-12，PR #217 merge `ab752cf5`，tag `v2.9.4` 指向 `858b562b`）；Electron 运行时当前已升级至 `45.7.0`。近期版本发布记录见 `RELEASE.md` 与 `CHANGELOG.md`，历史版本归档见 `docs/archive/RELEASE_ARCHIVE_up_to_v2.7.md` 与 `docs/archive/PROJECT_MEMORY_ARCHIVE.md`。
+- 当前源码为 `v2.9.6`，基于 `v2.9.5`（PR #218，Electron `45.7.0`）。桌面歌词透明度仅在页面合成一次，Windows 收到托盘时保留普通主窗口，歌词和迷你播放器保持工具窗口。近期记录见 `RELEASE.md` 与 `CHANGELOG.md`，公开版本以 [GitHub Latest](https://github.com/oirge/Mineradio/releases/latest) 为准，历史记录见 `docs/archive/`。
 - Git 仓库以远端 `https://github.com/oirge/Mineradio.git` 为准，本地检出路径随机器变化；不要沿用旧文档里的硬编码路径。
 - **安装身份与原项目 `XxHuberrr/Mineradio` 必须永久分开（用户拍定，不要反着改）**：`appId` `com.mineradio.desktop.oirge`、`productName` / `nsis.shortcutName` `Mineradio 二创`、`win.executableName` `Mineradio-oirge`、安装包 `Mineradio-oirge-<版本>-Setup.exe`、默认安装目录 `D:\Mineradio-oirge`。**数据身份反过来永远不许动**：`desktop/main.js` 的 `APP_NAME = 'Mineradio'` + `PRIMARY_PROFILE_ID = 'oirge'` 拼出用户数据目录 `%APPDATA%\Mineradio-oirge`，改一个字曲库和设置就丢；面向 Windows 的显示名走单独的 `APP_DISPLAY_NAME`。全部由 `tests/coexist-with-upstream-install.test.js` 钉住。
 - Folia 实现约束：视觉状态仍用 `mineradio-folia-local-visuals-v1`，绑定为 `playlistPresets`；整机备份需同时覆盖界面选择与 lattice 三键。预设交换不得写入播放／视图状态，Tempera 图片导入重映射 ID，图片事务失败须撤回新预设。浏览器验收共用 `scripts/ui_browser.py` 的 Chromium／SwiftShader 后端。

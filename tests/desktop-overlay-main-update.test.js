@@ -24,7 +24,7 @@ function extractMainHandler(source, functionName, registrationChannel) {
 function noop() {}
 
 /**
- * 验证桌面歌词补丁仍由窗口更新入口比较旧值，从而触发位置和透明度副作用。
+ * 验证窗口更新入口收到原始补丁，可按旧值定位并将透明度转发给歌词页面。
  * @returns {Promise<void>}
  */
 async function testDesktopLyricsPatchReachesWindowUpdater() {
@@ -115,5 +115,5 @@ async function testWallpaperPatchReachesWindowUpdater() {
   assert.equal(calls.payload, patch);
 }
 
-test('桌面歌词更新补丁保留位置和透明度副作用', testDesktopLyricsPatchReachesWindowUpdater);
+test('桌面歌词更新补丁保留位置和透明度字段', testDesktopLyricsPatchReachesWindowUpdater);
 test('壁纸更新补丁直接交给窗口生命周期入口', testWallpaperPatchReachesWindowUpdater);

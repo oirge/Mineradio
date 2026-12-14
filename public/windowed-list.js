@@ -108,6 +108,8 @@
   function reveal(root, index, align) {
     var state = states.get(root);
     if (!state || index < 0 || index >= state.options.count) return;
+    // An older auto-center tween must not scroll the newly focused row out of the mounted window.
+    if (global.gsap && typeof global.gsap.killTweensOf === 'function') global.gsap.killTweensOf(state.scroller, 'scrollTop');
     var top = offset(state) + index * state.stride;
     state.scroller.scrollTop = Math.max(0, top - Math.max(0, state.scroller.clientHeight - state.stride) * (align == null ? 0.42 : align));
     if (typeof state.scroller.__syncSmoothWheelTarget === 'function') state.scroller.__syncSmoothWheelTarget(state.scroller.scrollTop);

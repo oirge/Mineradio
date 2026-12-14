@@ -38,7 +38,7 @@ function interactionBounds(textRect, viewportRect, renderedFontSize = 58, lineRe
     clamp,
     lastTranslationText: subtitleRect ? 'Translation' : '',
     lyricViewport: { getBoundingClientRect: () => viewportRect },
-    lyricOriginal: { getBoundingClientRect: () => textRect },
+    lyricScroller: { getBoundingClientRect: () => textRect },
     lyricTranslation: { getBoundingClientRect: () => subtitleRect },
     line: { getBoundingClientRect: () => lineRect },
   };

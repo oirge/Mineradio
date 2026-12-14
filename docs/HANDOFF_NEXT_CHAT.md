@@ -1,6 +1,6 @@
 # Mineradio Next Chat Handoff
 
-更新时间：2026-12-12
+更新时间：2026-12-14
 
 ## 新对话先执行
 
@@ -27,16 +27,14 @@ Get-Content package.json -Encoding UTF8
 
 ## 当前状态
 
-- 线上已发布最新版：`v2.9.4`（2026-12-12，歌词翻译修复，修复中文歌词英译显示 `//` 及自动补译旧缓存）。PR #217 merge `ab752cf5`，annotated tag `v2.9.4` 指向 `858b562b`。
-- 当前维护分支：`chore/electron-45-and-doc-archive`（基于 `main` `ab752cf5`）：
-  1. Electron 运行时由 `43.9.1` 升级至 `45.7.0`（`--save-exact`），双依赖树 `npm run audit:security` 通过（高危/严重漏洞 0）。
-  2. 将 `RELEASE.md`、`docs/PROJECT_MEMORY.md`、`AI_HANDOFF.md` 历史长日志无损归档至 `docs/archive/`，清理 `AGENTS.md` 顶部历史冗余大段，并将归档文件纳入 `tests/doc-encoding-integrity.test.js` UTF-8 / 无 BOM / 反乱码门禁。
+- 源码 `v2.9.6` 覆盖桌面歌词和 Windows 托盘恢复。线上版本请查 [GitHub Latest](https://github.com/oirge/Mineradio/releases/latest)，不要从旧文档推断发布状态。
 - GitHub 仓库：`https://github.com/oirge/Mineradio`。`package.json` 发布配置 owner/repo 为 `oirge/Mineradio`，安装身份为 `com.mineradio.desktop.oirge`（`Mineradio 二创` / `Mineradio-oirge`），用户数据目录 `%APPDATA%\Mineradio-oirge` 不可变更。
 - 发布分支规则：`main` 是发布线，发版走 `release/vX.Y.Z` 分支 + PR（**用 merge commit 合，绝不 squash**，否则 tag 会离开 `main` 可达历史），annotated tag 固定在发布提交上。
 
 ## 最近完成
 
-- 2026-12-12（维护分支 `chore/electron-45-and-doc-archive`，待用户确认是否合并/发版）：升级 `electron` 至 `45.7.0`；归档 `RELEASE.md` / `docs/PROJECT_MEMORY.md` / `AI_HANDOFF.md` 历史日志至 `docs/archive/`；刷新 `AGENTS.md` 与本交接文档。
+- 2026-12-14：改进桌面歌词清晰度、长句重唱和回拖定位。Windows 托盘模式保留普通主窗口，详见 `docs/DESKTOP_LYRICS_VISUAL.md` 与 `tests/main-window-tray-grouping.test.js`。
+- 2026-12-12：`v2.9.5` 已发布（PR #218 合并为 `8da7d434`），升级 Electron 至 `45.7.0` 并将历史日志归档至 `docs/archive/`。
 - 2026-12-12：发布 `v2.9.4`（PR #217 merge `ab752cf5`），修复歌词翻译中部分中文歌词英文译文显示 `//` 的问题，并自动补译旧缓存中的 `//` 条目。
 - 2026-12-12：发布 `v2.9.3`（PR #216 merge `3c87f225`），新增 `public/lazy-feature-loader.js`，将 Wallpaper Engine、视频导出与 M3U 歌单导入导出脚本改为按需加载，减少启动阶段同步脚本解析开销。
 - 2026-12-11：发布 `v2.9.2`（PR #215 merge `9d5ac050`），优化 Folia 云阶歌词预热并修复静音后调音量同步解除静音。
@@ -54,7 +52,7 @@ Get-Content package.json -Encoding UTF8
 
 ## 后续优先级
 
-- 待用户确认是否将 `chore/electron-45-and-doc-archive` 推送并合并到 `main`（或结合后续优化一起发版 `v2.9.5`）。
+- 涉及桌面歌词、托盘或辅助窗口时，查看 `Verify desktop windows` 的 Windows 原生结果。托管环境的原生样式检查不等于用户桌面人工验收。
 - 候选优化方向：Folia 直启场景按需延迟加载 `three.min.js`（进一步降低 Folia 首屏同步脚本解析开销）。
 
 ## 不要做

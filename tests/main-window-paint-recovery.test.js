@@ -105,6 +105,7 @@ function createRecoveryHarness(options) {
     webContents: contents,
     isDestroyed() { return this.destroyed; },
     isVisible() { return this.visible; },
+    isMinimized() { return !!this.minimized; },
     show() { calls.show += 1; this.visible = true; },
   };
   const ctx = {
@@ -115,6 +116,7 @@ function createRecoveryHarness(options) {
     setTimeout: timers.setTimeout,
     clearTimeout: timers.clearTimeout,
     appQuitting: false,
+    mainWindowIntentionalHide: false,
     gpuGuardRelaunching: false,
     mainWindow: win,
     mainServerPort: opts.port || 26001,
@@ -183,6 +185,19 @@ test('窗口已经可见、已被换掉或已销毁时看门狗不动手', () =>
   quitting.ctx.appQuitting = true;
   quitting.timers.runAll();
   assert.equal(quitting.calls.show, 0, '正在退出还把窗口拉出来只会闪一下');
+});
+
+test('重载看门狗不弹出已最小化或收进托盘的主窗口', () => {
+  for (const minimized of [true, false]) {
+    const h = createRecoveryHarness();
+    h.api.scheduleMainWindowPaintRecovery(h.win, 'renderer-gone');
+    h.timers.runAll();
+    h.win.minimized = minimized;
+    h.ctx.mainWindowIntentionalHide = !minimized;
+    h.timers.runAll();
+    assert.equal(h.calls.reload, 1);
+    assert.equal(h.calls.show, 0);
+  }
 });
 
 test('睡眠回来只重画一次，不重载页面', () => {
@@ -376,8 +391,8 @@ test('看门狗在 ready-to-show 之前布置，事件到了立刻撤掉', () =>
   const armIndex = MAIN_SOURCE.indexOf('armMainWindowShowWatchdog(mainWindow);');
   const readyIndex = MAIN_SOURCE.indexOf("mainWindow.once('ready-to-show'");
   assert.ok(armIndex > 0 && readyIndex > armIndex, '先布置再监听，否则同步触发的场景会漏');
-  const readyBody = MAIN_SOURCE.slice(readyIndex, readyIndex + 200);
-  assert.match(readyBody, /clearMainWindowShowWatchdog\(\);[\s\S]{0,40}mainWindow\.show\(\)/);
+  const readyBody = MAIN_SOURCE.slice(readyIndex, MAIN_SOURCE.indexOf('});', readyIndex));
+  assert.match(readyBody, /clearMainWindowShowWatchdog\(\);\s*if \(mainWindowIntentionalHide \|\| mainWindow\.isMinimized\(\)\) return;\s*mainWindow\.show\(\)/);
 });
 
 test('窗口关闭时两个定时器和计数器都清干净', () => {
