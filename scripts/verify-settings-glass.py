@@ -4,6 +4,7 @@ import base64
 import json
 from pathlib import Path
 import re
+import time
 import wave
 
 from playwright.sync_api import expect, sync_playwright
@@ -30,8 +31,21 @@ def completed(message):
     print('PASS:', message, flush=True)
 
 
-def capture_surface(surface, key):
-    capture_screenshot(surface, path=str(OUT / f'{key}.png'), timeout=SCREENSHOT_TIMEOUT_MS)
+def capture_surface(surface, key=None, *, pixels=False):
+    # Playwright Python 1.60's Locator.screenshot drops the explicit timeout when
+    # resolving its handle. Share one screenshot budget across both operations.
+    started = time.monotonic()
+    element = surface.element_handle(timeout=SCREENSHOT_TIMEOUT_MS)
+    try:
+        remaining = int(SCREENSHOT_TIMEOUT_MS - (time.monotonic() - started) * 1000)
+        if remaining <= 0:  # Playwright interprets zero as no deadline.
+            raise TimeoutError(f'Screenshot budget exhausted while locating {key or surface}')
+        path = str(OUT / f'{key}.png') if key else None
+        if pixels:
+            return element.screenshot(path=path, animations='disabled', caret='hide', timeout=remaining)
+        capture_screenshot(element, path=path, timeout=remaining)
+    finally:
+        element.dispose()
 
 
 def inspect_shell(shell, key, row_selector):
@@ -120,13 +134,12 @@ def verify_subtitle_rim(page, child):
             --local-text: #eee; --local-muted: #aaa; --local-accent: #eee; --local-bg: #181818; --local-raised: #222; }
     """)
     try:
-        visible = shell.screenshot(path=str(OUT / 'folia-subtitles-clean-rim.png'),
-                                   animations='disabled', timeout=SCREENSHOT_TIMEOUT_MS)
+        visible = capture_surface(shell, 'folia-subtitles-clean-rim', pixels=True)
         hidden = frame.add_style_tag(content="""
             .settings-glass-shell :is(strong, span, input, select, .local-tool-hint, .local-tool-action) { visibility: hidden !important; }
         """)
         try:
-            no_content = shell.screenshot(animations='disabled', timeout=SCREENSHOT_TIMEOUT_MS)
+            no_content = capture_surface(shell, pixels=True)
         finally:
             hidden.evaluate('(el) => el.remove()')
         radius = shell.evaluate('el => parseFloat(getComputedStyle(el).borderTopLeftRadius)')
@@ -139,11 +152,10 @@ def verify_subtitle_rim(page, child):
             .local-player { background: repeating-linear-gradient(35deg, #171717 0 24px, #c1d1df 26px 46px, #8e8071 50px 70px) !important; }
         """)
         try:
-            refracted = shell.screenshot(path=str(OUT / 'folia-subtitles-pattern-refraction.png'),
-                                         animations='disabled', timeout=SCREENSHOT_TIMEOUT_MS)
+            refracted = capture_surface(shell, 'folia-subtitles-pattern-refraction', pixels=True)
             plain = frame.add_style_tag(content=".settings-glass-shell::after { backdrop-filter: none !important; }")
             try:
-                unfiltered = shell.screenshot(animations='disabled', timeout=SCREENSHOT_TIMEOUT_MS)
+                unfiltered = capture_surface(shell, pixels=True)
             finally:
                 plain.evaluate('(el) => el.remove()')
             refraction = compare_rim(page, refracted, unfiltered, radius)
