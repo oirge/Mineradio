@@ -10,6 +10,7 @@ Last updated 2026-12-14
 - Stable mode uses an opacity-only entrance and no stage transform, including during beats. Floating mode retains movement. Keep the text in the DOM at display resolution.
 - Only the background light belongs on Canvas. Cache one blurred mask of the original rows, up to 3072 px wide, and reuse it while progress, position, color or intensity changes. Draw both rows at their own baselines. Zero strength disables the glow and particles. Small fonts get a lower light ceiling.
 - Align the viewport to the window center, including at narrow widths. Measure the shaped original at its rounded font size. Scroll only the original from its first to its last glyph. A late subtitle keeps its own width and a minimum line height of 1.16 without restarting the song-line animation or sweep.
+- When the host progress falls more than three percentage points below its peak, allow the same text to scroll back for a seek or a repeated line. Ignore smaller timing corrections and keep the cached glow and entrance animation.
 - The dark/black background result must remain crisp: white lyric core, restrained glow, no gray fog covering the text.
 - Highlight-follow may show a soft lyric-progress gold/cyan transition, but the non-highlighted glyph interior must not become dirty or split into gray/yellow bands.
 

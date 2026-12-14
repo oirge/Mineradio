@@ -152,3 +152,46 @@ test('长句按原文实际宽度从头滚到尾，译文独立排版且光晕�
   assert.equal(lyricScroller.classList.contains('scrolling'), false);
   assert.equal(c.canvas.style.maskImage, 'none');
 });
+
+test('连续同文歌词从头扫亮，句内回拖按目标进度重新定位，不重新播放入场动画', () => {
+  const { context: c, vars } = overlay(3200);
+  const text = '高山流水'.repeat(20);
+  let entries = 0;
+  c.replayLineAnimation = () => { entries += 1; };
+  const render = (time, progress) => {
+    c.applyState({ text, playing: true, playback: { time }, progress, progressSpan: 5 });
+    c.updateLyricScroll(1800, c.currentDisplayProgress());
+    return c.scrollState.offset;
+  };
+
+  const middle = render(12, .4);
+  const layout = c.glowTextLayout;
+  assert.ok(middle < 0 && middle > -c.scrollState.limit);
+  assert.equal(render(14.99, 1), -c.scrollState.limit);
+  assert.equal(Math.abs(render(15, 0)), 0);
+  assert.equal(c.displayedProgress, 0);
+  assert.equal(parseFloat(vars['--lyric-scroll-x']), 0);
+  assert.equal(render(19.99, 1), -c.scrollState.limit);
+  assert.equal(render(17, .4), middle);
+  assert.equal(c.displayedProgress, .4);
+  assert.equal(c.glowTextLayout, layout);
+  assert.equal(entries, 1);
+});
+
+test('按宿主进度过滤轻微回抖和迟到译文，连续小步回拖仍能后退', () => {
+  const { context: c } = overlay(3200);
+  c.applyState({ text: '原文'.repeat(40), progress: .48, playing: true });
+  c.updateLyricScroll(1800, c.currentDisplayProgress());
+  const offset = c.scrollState.offset;
+  c.displayedProgress = .52; // The overlay can extrapolate ahead of the last host sample.
+  c.applyState({ showTranslation: true, translation: 'Late translation', progress: .47 });
+  assert.equal(c.displayedProgress, .52);
+  assert.equal(c.scrollState.offset, offset);
+  c.applyState({ showTranslation: false });
+  assert.equal(c.scrollState.offset, offset);
+  for (const progress of [.46, .45, .44, .43, .42, .41, .4]) {
+    c.applyState({ progress });
+    c.updateLyricScroll(2000, c.currentDisplayProgress());
+  }
+  assert.ok(c.scrollState.offset > offset && c.scrollState.offset < 0);
+});

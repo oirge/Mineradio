@@ -47,6 +47,9 @@ function harness(options = {}) {
     mainWindow: win, mainWindowIntentionalHide: false, mainWindowTaskbarSkipped: false,
     miniPlayerEnabled: true, miniPlayerActive: false, appQuitting: false,
     closeToTrayEnabled: true, tray: {}, process: { platform: options.platform || 'win32' },
+    windowFullscreenActive: false,
+    setMainWindowFullscreenResizeGuard() {},
+    startMainWindowFullscreenVisibilityGuard() { calls.push('start guard'); },
     clearMainWindowFullscreenVisibilityGuard() { calls.push('stop guard'); },
     showMiniPlayerWindow() { calls.push('show mini'); },
     hideMiniPlayerWindow() { calls.push('hide mini'); },
@@ -55,7 +58,8 @@ function harness(options = {}) {
   };
   vm.runInNewContext([
     slice('function minimizeMainWindowToTray(', 'function readDesktopShellSettings('),
-    slice("mainWindow.on('minimize'", "mainWindow.on('focus'"),
+    slice("mainWindow.on('minimize'", "mainWindow.on('blur'"),
+    slice("mainWindow.on('enter-full-screen'", "mainWindow.on('leave-full-screen'"),
     slice("mainWindow.on('close',", "mainWindow.on('closed',"),
     slice('function runMainProcessHotkeyAction(', 'function sendGlobalHotkeyAction('),
   ].join('\n'), context);
@@ -105,6 +109,40 @@ test('普通最小化保留任务栏按钮，系统还原托盘窗口也可恢�
   assert.equal(c.mainWindowTaskbarSkipped, false);
   assert.equal(c.mainWindowIntentionalHide, false);
   assert.equal(c.miniPlayerActive, false);
+});
+
+test('系统直接显示、聚焦或还原到原生全屏时，缺少 restore 事件也会退出托盘状态', () => {
+  for (const event of ['show', 'focus', 'enter-full-screen']) {
+    const { context: c, win, calls, close } = harness();
+    close();
+    win.minimized = false;
+    win.emit(event);
+    assert.equal(c.mainWindowTaskbarSkipped, false, event);
+    assert.equal(c.mainWindowIntentionalHide, false, event);
+    assert.equal(c.miniPlayerActive, false, event);
+    assert.ok(calls.includes('hide mini'), event);
+    win.emit('restore');
+    assert.equal(calls.filter(s => s === 'add button').length, 1, event);
+    assert.equal(calls.includes('focus'), false, event);
+  }
+});
+
+test('普通全屏不干预托盘，窗口仍最小化或不可见时迟到的事件也不会提前恢复', () => {
+  const { context: c, win, calls, close } = harness();
+  win.emit('enter-full-screen');
+  assert.deepEqual(calls, ['start guard']);
+  close();
+  for (const minimized of [true, false]) {
+    win.minimized = minimized;
+    win.visible = minimized;
+    for (const event of ['show', 'focus', 'enter-full-screen', 'restore']) win.emit(event);
+    assert.equal(c.mainWindowTaskbarSkipped, true);
+    assert.equal(c.mainWindowIntentionalHide, true);
+    assert.equal(c.miniPlayerActive, true);
+  }
+  assert.equal(calls.includes('add button'), false);
+  assert.equal(calls.includes('hide mini'), false);
+  assert.equal(calls.filter(s => s === 'start guard').length, 1);
 });
 
 test('禁用迷你播放器时收进托盘不会新建辅助窗口', () => {

@@ -1727,6 +1727,16 @@ function restoreMainWindowTaskbar(win) {
   }
 }
 
+// Windows 从最小化回到原生全屏时可能只发 enter-full-screen，没有 restore。
+// 以窗口实际可见为准，避免迟到的事件把仍在托盘的窗口当作已还原。
+function syncRestoredMainWindow(win) {
+  if (win.isMinimized() || !win.isVisible()) return;
+  restoreMainWindowTaskbar(win);
+  mainWindowIntentionalHide = false;
+  miniPlayerActive = false;
+  hideMiniPlayerWindow();
+}
+
 function focusMainWindow() {
   if (!mainWindow || mainWindow.isDestroyed()) return false;
   miniPlayerActive = false;
@@ -5952,17 +5962,11 @@ async function createWindow() {
   });
   mainWindow.on('restore', () => {
     resetMainWindowMoveState();
-    restoreMainWindowTaskbar(mainWindow);
-    mainWindowIntentionalHide = false;
-    miniPlayerActive = false;
-    hideMiniPlayerWindow();
+    syncRestoredMainWindow(mainWindow);
     sendWindowState(mainWindow);
   });
   mainWindow.on('show', () => {
-    if (!mainWindow.isMinimized()) {
-      miniPlayerActive = false;
-      hideMiniPlayerWindow();
-    }
+    syncRestoredMainWindow(mainWindow);
     sendWindowState(mainWindow);
   });
   mainWindow.on('hide', () => {
@@ -5971,7 +5975,10 @@ async function createWindow() {
     else hideMiniPlayerWindow();
     sendWindowState(mainWindow);
   });
-  mainWindow.on('focus', () => sendWindowState(mainWindow));
+  mainWindow.on('focus', () => {
+    if (mainWindowIntentionalHide || mainWindowTaskbarSkipped) syncRestoredMainWindow(mainWindow);
+    sendWindowState(mainWindow);
+  });
   mainWindow.on('blur', () => sendWindowState(mainWindow));
   mainWindow.on('will-move', () => {
     beginMainWindowUserMove();
@@ -6022,9 +6029,10 @@ async function createWindow() {
   });
   mainWindow.on('enter-full-screen', () => {
     windowFullscreenActive = true;
+    if (mainWindowIntentionalHide || mainWindowTaskbarSkipped || miniPlayerActive) syncRestoredMainWindow(mainWindow);
     setMainWindowFullscreenResizeGuard(mainWindow, true);
     sendWindowState(mainWindow);
-    startMainWindowFullscreenVisibilityGuard(mainWindow);
+    if (!mainWindowIntentionalHide) startMainWindowFullscreenVisibilityGuard(mainWindow);
   });
   mainWindow.on('leave-full-screen', () => {
     windowFullscreenActive = false;

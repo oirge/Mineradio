@@ -371,7 +371,7 @@
     var DESKTOP_LYRICS_GLOW_MAX = .85;
     var DESKTOP_LYRICS_GLOW_STEP = .05;
     var glowRequestSequence = 0;
-    var scrollState = { needed:false, limit:0, offset:0, holdUntil:0 };
+    var scrollState = { needed:false, limit:0, offset:0, holdUntil:0, progressPeak:0 };
     var particles = [];
     var live = { solar:0, beat:0, bass:0, scale:1, glow:0, spark:0, lift:0 };
     var state = {
@@ -907,14 +907,21 @@
       var translation = state.showTranslation && normalizedTranslationText !== text ? normalizedTranslationText : '';
       var lineChanged = text !== lastText;
       var translationChanged = translation !== lastTranslationText;
-      if (!lineChanged && !translationChanged) return;
-      // A subtitle can arrive mid-line without changing the original's timing or entry animation.
-      if (lineChanged) {
-        lastText = text;
+      // Compare host samples, not the locally extrapolated highlight. A small correction
+      // is harmless, but a repeated line or a backward seek must release the one-way scroll.
+      if (lineChanged || scrollState.progressPeak - state.progress > .03) {
+        scrollState.progressPeak = state.progress;
         progressText = text;
         displayedProgress = state.progress;
         scrollState.offset = 0;
         scrollState.holdUntil = performance.now() + lyricScrollInitialHoldMs();
+      } else if (state.progress > scrollState.progressPeak) {
+        scrollState.progressPeak = state.progress;
+      }
+      if (!lineChanged && !translationChanged) return;
+      // A subtitle can arrive mid-line without changing the original's timing or entry animation.
+      if (lineChanged) {
+        lastText = text;
         lyricOriginal.textContent = text;
         line.setAttribute('data-text', text);
         glyphWidthCache = Object.create(null);
