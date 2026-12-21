@@ -2,7 +2,7 @@ import type { LyricRenderScale, Theme } from '../../../types';
 import { resolveLyricPixelRatio } from '../../../utils/lyricRenderQuality';
 import { loadLucideIcons, resolveLucideIconNames } from '../../../services/lucideIconResolver';
 import { resolveThemeFontStack, resolveThemeFontWeight } from '../../../utils/fontStacks';
-import { buildNebbiaLines, collectEmojiIcons, NEBBIA_DEFAULT_DOODLES } from './nebbiaChars';
+import { buildNebbiaLines, collectEmojiIcons, NEBBIA_DEFAULT_DOODLES, type NebbiaSourceLine } from './nebbiaChars';
 import { appendNebbiaCredits } from './nebbiaCredits';
 import { NEBBIA_FIXED } from './nebbiaConstants';
 import { NebbiaGlassMotion } from './nebbiaDrops';
@@ -10,7 +10,7 @@ import { NebbiaGl } from './nebbiaGl';
 import { NebbiaGlyphCache } from './nebbiaGlyphs';
 import { NebbiaHits, VocalEnergy } from './nebbiaHits';
 import { NebbiaMask } from './nebbiaMask';
-import { resolveNebbiaPalette } from './nebbiaPalette';
+import { nebbiaDayMode, resolveNebbiaPalette } from './nebbiaPalette';
 import { buildNebbiaScene, type LaidLine } from './nebbiaScene';
 import { NebbiaSpot } from './nebbiaSpot';
 import { loadNebbiaStrokes } from './nebbiaStrokes';
@@ -18,9 +18,12 @@ import type { NebbiaRuntimeInput, NebbiaSong, NebbiaTuning } from './types';
 import { hashVisualizerSeed } from '../visualizerSeedHash';
 import type { VocalEnvelope } from '../../../mineradio/local/localAnalysisBoundary';
 import { NebbiaDrizzleRide } from './nebbiaDrizzleRide';
+import { NebbiaSnowRide } from './nebbiaSnowRide';
 import { nebbiaFrameUniforms } from './nebbiaFrameUniforms';
 import { NebbiaSceneClock } from './nebbiaSceneClock';
 import { NebbiaCondensation } from './nebbiaCondensation';
+import { NebbiaSnow } from './nebbiaSnow';
+import { NebbiaFireflies } from './nebbiaFireflies';
 import { NebbiaAquarium, type NebbiaAquaBeats } from './nebbiaAquarium';
 import { BEAT_EFFECT_IDS, beatEffectPartId } from '../../../services/beatFx/beatEffects';
 import { getBeatEffectStrength, getBeatFxEvents, getBeatFxHeard, isBeatEffectPlaying, isBeatFxReady } from '../../../mineradio/local/localAnalysisBoundary';
@@ -34,9 +37,12 @@ const AQUA_SPOT = beatEffectPartId(AQUA_BEAT, 'spot');
 // 每帧的播放时间和人声能量只在循环里读，不进 React state。暂停时不跑循环，只在需要时补画一帧；
 // 静态模式照常跟着歌词写字，窗外按车速匀速走，但不颠簸、没有小雨点。着色器在后台编（nebbiaPrograms.ts），编好之前循环空转、不画。
 // 窗外是水族箱时每帧推着水母、跟拍的水草和大泡走（nebbiaAquarium.ts），智能动感模式的「舞潮踏拍」开着就跟拍；
-// 水族箱里没有雨打窗、车也不颠（疏雨轻车不算）。
+// 水族箱里没有雨打窗、车也不颠（疏雨轻车不算）。玻璃是雪窗时雪花和雪化成的水归 nebbiaSnow.ts，写字的手指经过时把雪抹开。
 
 // 改了要重排整首的 tuning 项
+/** 雾笺画字的默认字重（主题没定字重时）。 */
+const NEBBIA_FONT_WEIGHT = 600;
+
 const LAYOUT_KEYS: (keyof NebbiaTuning)[] = ['appear', 'fade', 'layouts', 'credits', 'jitter', 'warp', 'hold', 'refog', 'writeSpeed', 'doodle'];
 // 开关组是数组，每次合并都是新的一份：按内容比
 const sameValue = (a: unknown, b: unknown) => (Array.isArray(a) && Array.isArray(b) ? a.join() === b.join() : a === b);
@@ -51,6 +57,14 @@ export class NebbiaRuntime {
     private readonly fieldInst: number[] = [];
     /** 玻璃是凝露时雾上的细小冷凝水珠（代替 motion 的凝结水珠）；雨窗时 null。 */
     private readonly condensation: NebbiaCondensation | null;
+    /** 玻璃是雪窗时玻璃上的雪和雪化成的水（代替 motion 的凝结水珠）；别的玻璃 null。 */
+    private readonly snow: NebbiaSnow | null = null;
+    /** 风雪街道：窗外下雪、底边积雪晶（前面的玻璃随之是融雪）。 */
+    private readonly snowScene: boolean = false;
+    /** 前面是融雪玻璃：雪贴在玻璃上、化成的水珠代替 motion 的凝结水珠。 */
+    private readonly glassSnow: boolean = false;
+    /** 玻璃是凝露时玻璃上的萤虫；别的玻璃 null。 */
+    private readonly fireflies: NebbiaFireflies | null;
     private readonly observer: ResizeObserver | null = null;
     private readonly glyphs: NebbiaGlyphCache;
     private hits = new NebbiaHits(0);
@@ -59,6 +73,8 @@ export class NebbiaRuntime {
     /** 大雨点排好时用的人声轨包络（智能动感模式「疏雨轻车」的雨点跟人声），没有时 null、退回频段。 */
     private vocalEnv: VocalEnvelope | null = null;
     private readonly drizzleRide = new NebbiaDrizzleRide();
+    /** 雪夜街道的「风雪行车」：车跟底鼓颠，落雪跟人声。 */
+    private readonly snowRide = new NebbiaSnowRide();
     private readonly clock = new NebbiaSceneClock();
     /** 窗外是水族箱时的水母；街景时 null。 */
     private readonly aquarium: NebbiaAquarium | null;
@@ -66,6 +82,8 @@ export class NebbiaRuntime {
     private readonly aquaBeatsOut: NebbiaAquaBeats = { events: [], heard: 0, jelly: 0, weed: 0, bubble: 0, spot: 0 };
     private song: NebbiaSong = { lines: [], seed: 'nebbia' };
     private theme: Theme;
+    /** 浅色主题：细雨都市画白天的阴天街景、风雪街道画白天雪景；深色主题都是夜景。 */
+    private daylight = false;
     private tuning: NebbiaTuning;
     private fontScale = 1;
     /** 分辨率倍数（#929）：外壳从全局挡位和 tuning.render 合出来，预览时是 1。 */
@@ -83,6 +101,7 @@ export class NebbiaRuntime {
     /** 建运行时的时刻和着色器编好是否已记日志：看预热有没有命中缓存。 */
     private readonly startedAt = performance.now();
     private shadersLogged = false;
+    private source: NebbiaSourceLine[] = [];
 
     constructor(private readonly input: NebbiaRuntimeInput, theme: Theme, tuning: NebbiaTuning, renderScale: LyricRenderScale = 1) {
         this.theme = theme;
@@ -90,14 +109,25 @@ export class NebbiaRuntime {
         this.renderScale = renderScale;
         this.aquarium = input.scene === 'aquarium' ? new NebbiaAquarium() : null;
         this.condensation = input.glass === 'dew' ? new NebbiaCondensation() : null;
+        this.fireflies = input.glass === 'dew' ? new NebbiaFireflies() : null;
+        this.snowScene = input.scene === 'snowNight';
+        this.glassSnow = input.glass === 'snow';
+        // 雪窗、凝露要知道歌词的水在哪（扫过的、写好的笔画），和玻璃上的雪、小水珠联动
+        if (input.glass !== 'rain') { this.mask.sweeps = []; this.mask.wet = []; }
+        // 雪窗：写字留下的水珠也会结冰（nebbiaInkIce.ts）
+        if (input.glass === 'snow') this.mask.ice = [];
         // setTuning 只在 tuning 变了才调：上下文恢复后重建的运行时要自己带上颠簸强度
         this.motion.bump = tuning.bump;
         this.canvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;display:block';
-        this.glyphs = new NebbiaGlyphCache(resolveThemeFontStack(theme), resolveThemeFontWeight(theme, 600));
+        this.glyphs = new NebbiaGlyphCache(resolveThemeFontStack(theme), resolveThemeFontWeight(theme, NEBBIA_FONT_WEIGHT));
         input.host.appendChild(this.canvas);
         try {
             this.gl = new NebbiaGl(this.canvas, input.seeThrough, input.scene, input.glass);
             this.gl.onSpriteReady = () => this.requestFrame();
+            if (this.glassSnow || this.snowScene) {
+                this.snow = new NebbiaSnow();
+                this.gl.setFlakeAtlas(...this.snow.atlas());
+            }
             this.canvas.addEventListener('webglcontextlost', this.handleContextLost);
             this.canvas.addEventListener('webglcontextrestored', this.handleContextRestored);
             this.observer = new ResizeObserver(() => this.resize());
@@ -128,14 +158,20 @@ export class NebbiaRuntime {
     }
     setFontScale(scale: number) { if (scale !== this.fontScale) { this.fontScale = scale; this.rebuild(); } }
     setShowText(show: boolean) { if (show !== this.showText) { this.showText = show; this.rebuild(); } }
-    /** 透明时雾的颜色跟主题日夜：日间乳白，夜间深色（像夜里起雾的车窗）。 */
-    setDaylight(daylight: boolean) { this.gl.mistTint = daylight ? [0.86, 0.89, 0.92] : [0.07, 0.08, 0.1]; this.requestFrame(); }
+    /** 透明时雾的颜色跟主题日夜：日间乳白，夜间深色（像夜里起雾的车窗）；街景也跟着换白天/夜晚。 */
+    setDaylight(daylight: boolean) {
+        const changed = this.daylight !== daylight;
+        this.daylight = daylight;
+        this.gl.mistTint = daylight ? [0.86, 0.89, 0.92] : [0.07, 0.08, 0.1];
+        if (changed) this.applyTheme();
+        this.requestFrame();
+    }
 
     // 只改配色时只换调色板；字体或涂鸦图标变了才重排整首
     setTheme(theme: Theme) {
         const iconsChanged = String(resolveLucideIconNames(theme.lyricsIcons)) !== String(resolveLucideIconNames(this.theme.lyricsIcons));
         this.theme = theme;
-        const fontChanged = this.glyphs.setFont(resolveThemeFontStack(theme), resolveThemeFontWeight(theme, 600));
+        const fontChanged = this.glyphs.setFont(resolveThemeFontStack(theme), resolveThemeFontWeight(theme, NEBBIA_FONT_WEIGHT));
         if (fontChanged) this.fontReady = this.glyphs.fontReady();
         this.applyTheme();
         if (fontChanged || iconsChanged) this.rebuild();
@@ -146,6 +182,7 @@ export class NebbiaRuntime {
         const prev = this.tuning;
         this.tuning = tuning;
         this.motion.bump = tuning.bump;
+        if (prev.behind !== tuning.behind) this.applyTheme();
         if (LAYOUT_KEYS.some(k => !sameValue(prev[k], tuning[k]))) this.rebuild();
         this.requestFrame();
     }
@@ -203,9 +240,12 @@ export class NebbiaRuntime {
     };
 
     private applyTheme() {
-        const p = resolveNebbiaPalette(this.theme);
+        const day = nebbiaDayMode(this.tuning.behind, this.daylight);
+        const p = resolveNebbiaPalette(this.theme, day);
         this.gl.setPalette(p.sky0, p.sky1, p.la, p.lb, p.lc);
+        this.gl.setDay(day === 'none' ? 0 : 1);
         this.aquarium?.setPalette(p.la, p.lb, p.lc);
+        this.fireflies?.setPalette(p.la, p.lb, p.lc);
     }
 
     /** 「舞潮踏拍」：开着、节拍表装好、不是静态模式时给的节拍表和三项强度。 */
@@ -226,7 +266,7 @@ export class NebbiaRuntime {
 
     private resize() {
         // 量排版尺寸，不量 getBoundingClientRect：样式小图和样式窗口的大样张把窗口大的舞台缩小了画（preview/previewScale.ts），
-        // 量到缩小后的尺寸，整首就排在小画布上，字小到笔画宽度被 8 像素的下限盖过，调笔画粗细看不出变化（#963）
+        // 量到缩小后的尺寸，整首就排在小画布上，字号算小（#963 当时表现为笔画被 8 像素的下限盖过，调笔画粗细看不出变化）
         const { clientWidth: width, clientHeight: height } = this.input.host;
         if (width < 1 || height < 1) return;
         const sized = width !== this.W || height !== this.H;
@@ -235,9 +275,12 @@ export class NebbiaRuntime {
         const dpr = resolveLyricPixelRatio(Math.min(2, window.devicePixelRatio || 1), this.renderScale);
         this.gl.resize(this.W, this.H, dpr);
         this.mask.resize(this.W, this.H);
+        this.snow?.resize(this.W, this.H);
+        this.fireflies?.resize(this.W, this.H);
         if (sized) {
+            // 雪窗没有雨窗那些凝结水珠（颠簸也就震不落什么）
             if (this.condensation) this.condensation.build(this.W, this.H);
-            else this.motion.buildField(this.W, this.H);
+            else if (!this.snow) this.motion.buildField(this.W, this.H);
             this.rebuild();
         }
         this.requestFrame();
@@ -252,9 +295,10 @@ export class NebbiaRuntime {
         void loadLucideIcons([...doodles, ...collectEmojiIcons(lines)]).catch(() => undefined).then(() => {
             if (token !== this.buildToken || this.dead || !this.W) return;
             const source = this.showText ? appendNebbiaCredits(buildNebbiaLines(lines, seed, this.tuning.doodle, doodles), this.tuning.credits ? title : null, artist) : [];
+            this.source = source;
             this.laid = buildNebbiaScene(source, this.glyphs, this.tuning, { W: this.W, H: this.H, fontScale: this.fontScale }, seed);
-            this.hits = new NebbiaHits(hashVisualizerSeed(String(seed)));
             this.words = source.map(l => l.words);
+            this.hits = new NebbiaHits(hashVisualizerSeed(String(seed)));
             this.rebuildHits();
             this.spot.reset();
             this.requestFrame();
@@ -296,24 +340,44 @@ export class NebbiaRuntime {
         const T = this.input.currentTime.get();
         const t = this.tuning;
         // 疏雨轻车：车跟底鼓颠；人声轨包络到了或开关变了，就按它重排整首的雨点，强度每帧乘小雨点密度和大雨点大小
-        // 车只在街景里颠（水族箱里不颠），雨只打在雨窗玻璃上（凝露没有雨打窗）
-        const ride = this.drizzleRide;
-        const rainGlass = !this.condensation;
-        if (rainGlass || !this.aquarium) ride.step(this.motion, now, T, frozen, t.bump, !this.aquarium);
-        else this.motion.beginFrame(now, frozen, false);
-        const vocalStrength = rainGlass ? ride.rain : 0;
-        if (rainGlass && ride.env !== this.vocalEnv) {
-            this.vocalEnv = ride.env;
-            this.rebuildHits();
+        // 车只在街景里颠（水族箱里不颠），雨只打在雨窗玻璃上（凝露、融雪没有雨打窗）
+        // 雪夜街道改读「风雪行车」：同一套底鼓颠簸，落雪强度跟人声；两条街的颠簸不会同时被两个效果推着走
+        let vocalStrength = 0;
+        let snowStrength = 1;
+        if (this.snowScene) {
+            this.snowRide.step(this.motion, now, T, frozen, t.bump);
+            snowStrength = this.snowRide.strengthAt(T);
+        } else {
+            const ride = this.drizzleRide;
+            const rainGlass = this.input.glass === 'rain';
+            if (rainGlass || !this.aquarium) ride.step(this.motion, now, T, frozen, t.bump, !this.aquarium);
+            else this.motion.beginFrame(now, frozen, false);
+            vocalStrength = rainGlass ? ride.rain : 0;
+            if (rainGlass && ride.env !== this.vocalEnv) {
+                this.vocalEnv = ride.env;
+                this.rebuildHits();
+            }
         }
         const e = this.energy.update(this.input.vocal.get(), Math.max(dt, 1 / 60));
         this.hits.advance(T, e, this.still ? 0 : t.rainHit * vocalStrength, NebbiaHits.lifeOf(t.refog, NEBBIA_FIXED.beadHold), this.W, this.H);
         this.mask.draw(this.laid, T, now, t, this.motion, this.hits, t.rainBig * vocalStrength);
         this.spot.update(this.laid, T, dt);
         const aqua = this.aquarium?.step(dt, this.clock.time, this.W / this.H, t, this.aquaBeats()) ?? null;
-        const field = this.condensation ? this.condensation.instances(frozen ? 0 : dt, t.dew, t.dewSize) : this.motion.fieldInstances(this.fieldInst, t.busSpeed);
-        this.gl.render(this.mask.ctx, this.mask.breath.active ? this.mask.breath.canvas : null, this.motion.drops, field,
-            nebbiaFrameUniforms(t, this.motion.shake(), this.spot, this.W, this.H, this.clock.time, aqua), this.condensation?.changed ?? true);
+        if (this.snow) {
+            // 车速带的风只在街景里吹雪（水族箱里没有车在开）；风雪街道窗外下雪，玻璃是融雪，贴窗的雪和底边的雪晶都归这一套
+            this.snow.step(frozen ? 0 : dt, t, this.mask.sweeps ?? [], this.mask.wet ?? [], this.aquarium ? 0 : t.busSpeed, {
+                outside: !this.aquarium, glass: this.glassSnow, strength: snowStrength, bottom: this.snowScene, jolt: this.motion.jolt(),
+            });
+            if (this.glassSnow) this.snow.drawFog(this.mask.ctx, t);
+        }
+        // 雪夜街道配凝露玻璃时两样都有：窗外的雪归 snow，玻璃上的水珠照样跟写好的字联动
+        if (this.condensation) this.condensation.touchInk(this.mask.sweeps ?? [], this.mask.wet ?? [], t.dewSize);
+        const field = this.condensation ? this.condensation.instances(frozen ? 0 : dt, t.dew, t.dewSize)
+            : this.glassSnow && this.snow ? this.snow.instances(this.fieldInst) : this.motion.fieldInstances(this.fieldInst, t.busSpeed);
+        const u = nebbiaFrameUniforms(t, this.motion.shake(), this.spot, this.W, this.H, this.clock.time, aqua, this.daylight);
+        this.gl.render(this.mask.ctx, this.mask.breath.active ? this.mask.breath : null, this.motion.drops, field, u, this.condensation?.changed ?? (this.glassSnow ? this.snow?.changed : undefined) ?? true);
+        if (this.snow) this.gl.drawFlakes(...this.snow.flakeInstances(this.mask.ice ?? []), u.glassShift);
+        if (this.fireflies) this.gl.drawFireflies(...this.fireflies.step(frozen ? 0 : dt));
         if (!this.firstDrawn) { this.firstDrawn = true; this.input.onFirstFrame(); }
         if (!this.paused) this.raf = requestAnimationFrame(this.frame);
     };

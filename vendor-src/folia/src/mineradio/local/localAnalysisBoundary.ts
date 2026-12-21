@@ -10,6 +10,34 @@ import { useVisualSettings } from './useVisualSettings';
 export const DRUM_KICK = 0, DRUM_SNARE = 1, DRUM_HAT = 2, VOCAL_FPS = 50;
 export interface DrumHits { times: Float64Array; strengths: Float32Array; kinds: Uint8Array; until?: number }
 export interface VocalEnvelope { fps: number; db: Float32Array; top: number; onsets: Uint32Array; from?: number }
+const clamp01 = (value: number) => Math.max(0, Math.min(1, value));
+const lowerBound = (sorted: number[], v: number) => {
+    let lo = 0, hi = sorted.length;
+    while (lo < hi) { const m = (lo + hi) >> 1; if (sorted[m] < v) lo = m + 1; else hi = m; }
+    return lo;
+};
+const vocalEnergies = new WeakMap<VocalEnvelope, Float32Array>();
+export const vocalEnvelopeEnergy = (env: VocalEnvelope): Float32Array => {
+    const known = vocalEnergies.get(env);
+    if (known) return known;
+    const { db, top, fps } = env;
+    const n = db.length, reach = Math.round(1.5 * fps), floor = top - 28;
+    const e = new Float32Array(n);
+    const win: number[] = [];
+    for (let j = 0; j < Math.min(n, reach); j += 1) if (db[j] > floor) win.splice(lowerBound(win, db[j]), 0, db[j]);
+    for (let i = 0; i < n; i += 1) {
+        if (i > 0) {
+            const enter = i + reach - 1, leave = i - reach - 1;
+            if (enter < n && db[enter] > floor) win.splice(lowerBound(win, db[enter]), 0, db[enter]);
+            if (leave >= 0 && db[leave] > floor) win.splice(lowerBound(win, db[leave]), 1);
+        }
+        if (db[i] <= floor) continue;
+        const a = win[Math.floor(win.length * 0.1)], b = Math.max(a + 3, win[Math.floor(win.length * 0.95)]);
+        e[i] = clamp01((db[i] - a) / (b - a)) ** 1.2;
+    }
+    vocalEnergies.set(env, e);
+    return e;
+};
 const live = new LocalLiveAnalysis();
 let clock = createBeatFxClockState();
 let snapshot: HostAnalysis | null = null;

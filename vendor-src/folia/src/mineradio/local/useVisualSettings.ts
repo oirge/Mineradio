@@ -3,6 +3,7 @@ import { DEFAULT_NEBBIA_TUNING } from '../../components/visualizer/nebbia/types'
 import { DEFAULT_MACHI_TUNING } from '../../components/visualizer/machi/types';
 import { DEFAULT_METAPHOR_TUNING } from '../../components/visualizer/metaphor/types';
 import { normalizeMetaphorTuning } from '../../components/visualizer/metaphor/tuning';
+import { defaults as DEFAULT_TUNE_TUNING, normalizeCharacter, normalizeScene } from '../../components/visualizer/tune/tuning';
 import { normalizeCladdaghLayout, normalizeMonetLayout, normalizePendoloLayout } from '../../components/visualizer/layoutTuning';
 import { normalizeHanabiTuning } from '../../components/visualizer/hanabi/hanabiTuning';
 import { normalizeNebbiaTuning } from '../../components/visualizer/nebbia/tuning';
@@ -31,6 +32,7 @@ export const DEFAULT_LOCAL_TUNINGS: VisualizerTuningBundle = {
     sonnet: presets.DEFAULT_SONNET_TUNING, tempera: presets.DEFAULT_TEMPERA_TUNING,
     lumiere: presets.DEFAULT_LUMIERE_TUNING,
     hanabi: DEFAULT_HANABI_TUNING, nebbia: DEFAULT_NEBBIA_TUNING, machi: DEFAULT_MACHI_TUNING, metaphor: DEFAULT_METAPHOR_TUNING,
+    tune: DEFAULT_TUNE_TUNING,
 };
 export interface VisualPreferences {
     rhythm: boolean;
@@ -88,6 +90,14 @@ export function normalizeLocalTuning(mode: string, value: unknown) {
     if (mode === 'nebbia') return normalizeNebbiaTuning(patch);
     if (mode === 'machi') return normalizeMachiTuning(patch);
     if (mode === 'metaphor') return normalizeMetaphorTuning(patch);
+    if (mode === 'tune') {
+        const raw = patch as Partial<Record<'character' | 'scene' | 'keywordColors', unknown>>;
+        return {
+            character: normalizeCharacter(raw.character),
+            scene: normalizeScene(raw.scene),
+            keywordColors: typeof raw.keywordColors === 'boolean' ? raw.keywordColors : DEFAULT_TUNE_TUNING.keywordColors,
+        };
+    }
     if (mode === 'tempera') return { ...resolveStoredTemperaTuning(patch),
         render: normalizeLyricRenderOverride((patch as { render?: unknown }).render) };
     const base = DEFAULT_LOCAL_TUNINGS[mode as VisualizerTuningMode];

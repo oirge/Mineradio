@@ -41,6 +41,12 @@
     ],
     "scope": "Selective update: staged Lattice radio card reveal, timed CJK segmentation conflict handling, Partita layout cache reuse (PR #1371), and positive volume releasing mute (PR #1362) adapted to the Mineradio host. The v0.8.0 M3U and song moments workflows are adapted to the Mineradio host."
   },
+  "decemberLateSync": {
+    "retrievedAt": "2026-12-21",
+    "commit": "20381e2ad5faa65f5effd6419c918ab10c8d1761",
+    "sourcePullRequests": [1352, 1445, 1473, 1474, 1482, 1483],
+    "scope": "Selective port: Tune (调谐) PixiJS ASCII/pixel lyric visualizer with 8 listening characters, 4 scenes, keyword coloring, and bundled Fusion Pixel 10px font (OFL); Nebbia (雾笺) snowNight behind scene, melting-snow glass, daylight rain/snow street palette, snow ground melt/light controls, and dew fireflies (excluding fontStrokes due to proprietary weights/IPC); Nomand (漫游) WebGL2 ASCII background effect; LRC whole-second and double-bracket line-head timestamp normalization."
+  },
   "stableSync": {
     "retrievedAt": "2026-11-23",
     "version": "0.7.29",

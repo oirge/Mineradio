@@ -2,9 +2,9 @@
 
 这个文件是给后续接管本工作区的 AI 看的。每次完成一个任务后，都要更新本文件的「已完成工作日志」和「未完成/待确认事项」，让下一位接手者能快速知道用户偏好、当前状态和最近做过什么。
 
-## 当前权威入口（2026-12-14）
+## 当前权威入口（2026-12-21）
 
-- 当前源码为 `v2.9.6`，承接 `codex/desktop-lyrics-task-grouping` 的 `3fdc9bee`。上版 `v2.9.5` 已通过 PR #218 合并并于 2026-12-12 公开。公开版本请核对 [GitHub Latest](https://github.com/oirge/Mineradio/releases/latest)。
+- 当前源码为 `v2.9.7`，基于 `v2.9.6`（`8fe6a11e`）同步 Folia 上游「调谐」歌词样式、Nebbia 昼景/雪夜与融雪玻璃、Nomand ASCII 背景及 LRC 时间戳修复。公开版本请核对 [GitHub Latest](https://github.com/oirge/Mineradio/releases/latest)。
 - **仓库与身份**：远端以 `https://github.com/oirge/Mineradio.git` 为准；安装身份 `com.mineradio.desktop.oirge`（`Mineradio 二创` / `Mineradio-oirge`），用户数据目录 `%APPDATA%\Mineradio-oirge` 不可变更。
 - **历史日志归档**：2026-06 至 2026-11 的完整会话与发布日志已归档至 `docs/archive/AI_HANDOFF_ARCHIVE.md`。
 

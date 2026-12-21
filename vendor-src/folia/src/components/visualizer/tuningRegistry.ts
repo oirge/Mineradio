@@ -36,6 +36,7 @@ export interface VisualizerTuningMap {
     nebbia: import('./nebbia/types').NebbiaTuning;
     machi: import('./machi/types').MachiTuning;
     metaphor: import('./metaphor/types').MetaphorTuning;
+    tune: import('./tune/tuning').TuneTuning;
 }
 
 export type VisualizerTuningMode = keyof VisualizerTuningMap;

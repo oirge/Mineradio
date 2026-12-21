@@ -1,6 +1,6 @@
 # Mineradio Next Chat Handoff
 
-更新时间：2026-12-14
+更新时间：2026-12-21
 
 ## 新对话先执行
 
@@ -27,12 +27,13 @@ Get-Content package.json -Encoding UTF8
 
 ## 当前状态
 
-- 源码 `v2.9.6` 覆盖桌面歌词和 Windows 托盘恢复。线上版本请查 [GitHub Latest](https://github.com/oirge/Mineradio/releases/latest)，不要从旧文档推断发布状态。
+- 源码 `v2.9.7` 同步 Folia 上游视觉与歌词解析更新（调谐、雾笺昼景/雪夜/融雪、漫游 ASCII、LRC 时间戳修复）。线上版本请查 [GitHub Latest](https://github.com/oirge/Mineradio/releases/latest)，不要从旧文档推断发布状态。
 - GitHub 仓库：`https://github.com/oirge/Mineradio`。`package.json` 发布配置 owner/repo 为 `oirge/Mineradio`，安装身份为 `com.mineradio.desktop.oirge`（`Mineradio 二创` / `Mineradio-oirge`），用户数据目录 `%APPDATA%\Mineradio-oirge` 不可变更。
 - 发布分支规则：`main` 是发布线，发版走 `release/vX.Y.Z` 分支 + PR（**用 merge commit 合，绝不 squash**，否则 tag 会离开 `main` 可达历史），annotated tag 固定在发布提交上。
 
 ## 最近完成
 
+- 2026-12-21：在 `v2.9.6` 基础上同步 Folia 上游更新（PR #1352/#1445/#1473/#1474/#1482/#1483），发布 `v2.9.7`。
 - 2026-12-14：改进桌面歌词清晰度、长句重唱和回拖定位。Windows 托盘模式保留普通主窗口，详见 `docs/DESKTOP_LYRICS_VISUAL.md` 与 `tests/main-window-tray-grouping.test.js`。
 - 2026-12-12：`v2.9.5` 已发布（PR #218 合并为 `8da7d434`），升级 Electron 至 `45.7.0` 并将历史日志归档至 `docs/archive/`。
 - 2026-12-12：发布 `v2.9.4`（PR #217 merge `ab752cf5`），修复歌词翻译中部分中文歌词英文译文显示 `//` 的问题，并自动补译旧缓存中的 `//` 条目。

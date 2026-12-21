@@ -1,0 +1,1 @@
+import{u as e}from"./main-DVKt4qw8.js";import{a as t}from"./lucide-runtime-Q2BcyJxj.js";import{Sn as n,ca as r,xn as i}from"./localPlayerData-DwWu3C-S.js";var a=e(t(),1),o=e=>{let t=n(),o=i(),s=t?void 0:e?.scale,c=t?void 0:e?.antialias;return(0,a.useMemo)(()=>r(o,s&&c?{scale:s,antialias:c}:null),[o,s,c])};export{o as t};

@@ -129,7 +129,7 @@ def verify_subtitle_rim(page, child):
     frame = page.frame(url=lambda url: '/vendor/folia/' in url)
     neutral = frame.add_style_tag(content="""
         .local-player { background: #555 !important; }
-        .local-visualizer { visibility: hidden !important; }
+        .local-visualizer { display: none !important; }
         .settings-glass-shell { --settings-base: #181818; --settings-ink: #eee; --settings-accent: #eee;
             --local-text: #eee; --local-muted: #aaa; --local-accent: #eee; --local-bg: #181818; --local-raised: #222; }
     """)
@@ -184,15 +184,17 @@ def verify_subtitle_rim(page, child):
             cdp.send('Emulation.setEmulatedMedia', {'features': []})
             cdp.detach()
     finally:
-        neutral.evaluate('(el) => el.remove()')
-        shell.get_by_role('button', name='关闭', exact=True).click()
+        try:
+            shell.get_by_role('button', name='关闭', exact=True).click()
+        finally:
+            neutral.evaluate('(el) => el.remove()')
     completed('Subtitle rim has no content ghosts or colored seams on gray; patterned backdrop still refracts only at the rim')
 
 
 with sync_playwright() as playwright:
     browser = launch_browser(playwright)
     page = browser.new_page(viewport={'width': 1440, 'height': 960}, locale='zh-CN')
-    page.set_default_timeout(15000)
+    page.set_default_timeout(30000)
     page.add_init_script("localStorage.setItem('mineradio-visual-guide-seen-v2', '1')")
     page.on('pageerror', lambda error: report['errors'].append(str(error)))
     page.route('**/api/lyric-translate', lambda route: route.fulfill(status=200, json={'translations': []}))

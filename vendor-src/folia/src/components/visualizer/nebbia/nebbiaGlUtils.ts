@@ -8,6 +8,12 @@ export interface NebbiaUniforms {
     spotSrc: [number, number]; spotSrc2: [number, number]; spotTgt: [number, number]; spotR: number; spotI: number;
     /** 窗外画哪几样，位和着色器的 SCN_* 对应（nebbiaFrameUniforms.ts 的 SCENERY_BITS）。 */
     scenery: number;
+    /** 风雪街道：街景着色器把湿路面换成雪地、路边立个雪人（1 是风雪街道）。 */
+    snowNight: number;
+    /** 浅色主题下的白天街景（1 是白天）：阴天的天色、立面提亮、霓虹路灯压暗；深色主题仍是夜景。 */
+    day: number;
+    /** 雪地的实际光照亮度（tuning.snowGroundLight 按主题映射后）：管雪面底色和灯在雪上的光斑。 */
+    snowLight: number;
     /** 凝露玻璃的冷凝水珠高光（tuning.dewGlint；雨窗的程序里没有这个 uniform）。 */
     dewGlint: number;
     /** 窗外是水族箱时：水母（nebbiaJellies.ts 每帧算好）和气泡多少；街景时 null。 */
@@ -22,6 +28,8 @@ export interface NebbiaAquaUniforms {
     bubbles: number;
     /** 水草跟拍的弹簧：现在、0.05、0.1、0.15 秒前的横向偏移（nebbiaWeedSway.ts）。 */
     sway: Float32Array;
+    /** 水草自己摆动的幅度 0..1：跟拍时落到 0，只剩跟拍的推动。 */
+    weedIdle: number;
     /** 跟拍冒的一排排大泡，每排 4 个数：x、冒出的时刻（窗外时钟）、大小 0..1、种子；长度是着色器数组的 NEBBIA_MAX_BURSTS 排。 */
     bursts: Float32Array;
     burstCount: number;
@@ -57,6 +65,12 @@ export const checkLinked = (gl: WebGL2RenderingContext, p: WebGLProgram) => {
 };
 
 /** 一张线性过滤、边缘夹紧的纹理，挂在采样单元 `unit` 上（程序编好后再把采样器指过来）。 */
+/** createTexture/createBuffer/createVertexArray 的结果：只有上下文丢了才会是 null，那时直接报错。 */
+export const glObject = <T>(v: T | null, what: string): T => {
+    if (v === null) throw new Error(`雾笺: WebGL ${what} 建不出来（上下文丢了？）`);
+    return v;
+};
+
 export const makeTex = (gl: WebGL2RenderingContext, unit: number): Tex => {
     const t = gl.createTexture()!;
     gl.activeTexture(gl.TEXTURE0 + unit);

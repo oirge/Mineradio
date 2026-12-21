@@ -1,3 +1,5 @@
+import { normalizeLrcLineHeads } from './lrcTimestamp';
+
 export const hasCjkScript = (text: string): boolean => /[\u3400-\u9fff\uf900-\ufaff\u3040-\u30ff\uac00-\ud7af]/u.test(text);
 
 export const isRomanizationCandidate = (text: string): boolean => {
@@ -10,10 +12,10 @@ export const isRomanizationCandidate = (text: string): boolean => {
 export function splitCombinedTimeline(rawText: string): { main: string, trans: string, romanization: string } {
     if (!rawText) return { main: '', trans: '', romanization: '' };
 
-    const timeRegex = /\[(\d{2}):(\d{2})[.:](\d{2,3})\]/g;
-    const enhancedAngleRegex = /<\d{2}:\d{2}[.:]\d{2,3}>/;
-    const enhancedAngleTimestampRegex = /<\d{2}:\d{2}[.:]\d{2,3}>/g;
-    const enhancedBracketRegex = /^\s*\[\d{2}:\d{2}[.:]\d{2,3}\][^\[\]\n]+(?:\[\d{2}:\d{2}[.:]\d{2,3}\][^\[\]\n]*)+$/;
+    const timeRegex = /\[(\d{2,3}):(\d{2})[.:](\d{2,3})\]/g;
+    const enhancedAngleRegex = /<\d{2,3}:\d{2}[.:]\d{2,3}>/;
+    const enhancedAngleTimestampRegex = /<\d{2,3}:\d{2}[.:]\d{2,3}>/g;
+    const enhancedBracketRegex = /^\s*\[\d{2,3}:\d{2}[.:]\d{2,3}\][^\[\]\n]+(?:\[\d{2,3}:\d{2}[.:]\d{2,3}\][^\[\]\n]*)+$/;
     const lines = rawText.split('\n').map(l => l.trim()).filter(Boolean);
 
     const extracted: Array<{
@@ -24,7 +26,8 @@ export function splitCombinedTimeline(rawText: string): { main: string, trans: s
         isBlank: boolean,
     }> = [];
 
-    for (const line of lines) {
+    for (const raw of lines) {
+        const line = normalizeLrcLineHeads(raw);
         timeRegex.lastIndex = 0;
         let match: RegExpExecArray | null;
         let timestampSignature = '';
@@ -51,7 +54,7 @@ export function splitCombinedTimeline(rawText: string): { main: string, trans: s
             const hasMultipleBracketTimestamps = line.indexOf('[', 1) !== -1;
 
             extracted.push({
-                raw: line,
+                raw,
                 timestampSignature,
                 startTimestamp,
                 isEnhancedLike: enhancedAngleRegex.test(line) || (hasMultipleBracketTimestamps && enhancedBracketRegex.test(line)),
@@ -59,7 +62,7 @@ export function splitCombinedTimeline(rawText: string): { main: string, trans: s
             });
         } else {
             extracted.push({
-                raw: line,
+                raw,
                 timestampSignature: '',
                 startTimestamp: '',
                 isEnhancedLike: false,
