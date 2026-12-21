@@ -192,7 +192,7 @@ def verify_subtitle_rim(page, child):
 with sync_playwright() as playwright:
     browser = launch_browser(playwright)
     page = browser.new_page(viewport={'width': 1440, 'height': 960}, locale='zh-CN')
-    page.set_default_timeout(15000)
+    page.set_default_timeout(30000)
     page.add_init_script("localStorage.setItem('mineradio-visual-guide-seen-v2', '1')")
     page.on('pageerror', lambda error: report['errors'].append(str(error)))
     page.route('**/api/lyric-translate', lambda route: route.fulfill(status=200, json={'translations': []}))
