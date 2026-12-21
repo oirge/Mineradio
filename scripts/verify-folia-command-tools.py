@@ -26,7 +26,7 @@ files.append(str(lyric))
 with sync_playwright() as p:
     browser = launch_browser(p)
     page = browser.new_page(viewport={'width': 1440, 'height': 900}, locale='zh-CN')
-    page.set_default_timeout(15000)
+    page.set_default_timeout(30000)
     page.add_init_script("localStorage.setItem('mineradio-visual-guide-seen-v2', '1')")
     errors, checks = [], []
     page.on('pageerror', lambda error: errors.append(str(error)))

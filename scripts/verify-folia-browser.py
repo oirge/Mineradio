@@ -238,7 +238,7 @@ with sync_playwright() as p:
         child.get_by_test_id("local-open-settings").click()
         selector = child.get_by_test_id("local-visualizer-mode")
         modes = selector.locator("option").evaluate_all("options => options.map(option => option.value)")
-        expected_modes = {"classic", "partita", "monet", "cadenza", "cappella", "claddagh", "diorama", "fume", "lumiere", "pendolo", "sonnet", "still", "tempera", "tilt", "hanabi", "nebbia", "machi", "metaphor"}
+        expected_modes = {"classic", "partita", "monet", "cadenza", "cappella", "claddagh", "diorama", "fume", "lumiere", "pendolo", "sonnet", "still", "tempera", "tilt", "hanabi", "nebbia", "machi", "metaphor", "tune"}
         assert set(modes) == expected_modes, f"Missing or unrelated visualizer modes: {modes}"
         for mode in ["classic", "partita", "monet"] + [mode for mode in modes if mode not in ("classic", "partita", "monet")]:
             selector.select_option(mode)
