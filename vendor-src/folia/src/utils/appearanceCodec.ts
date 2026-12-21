@@ -262,6 +262,10 @@ const compressNomandBackground = (t: any): any => ({
     ...(t.lensDistortionSpread !== undefined ? { lds: t.lensDistortionSpread } : {}),
     ...(t.lensDistortionBulge !== undefined ? { ldb: t.lensDistortionBulge } : {}),
     ...(t.lensDistortionDispersion !== undefined ? { ldd: t.lensDistortionDispersion } : {}),
+    ...(t.asciiScale !== undefined ? { as: t.asciiScale } : {}),
+    ...(t.asciiMotion !== undefined ? { am: t.asciiMotion } : {}),
+    ...(t.asciiOriginalColors !== undefined ? { aoc: t.asciiOriginalColors } : {}),
+    ...(t.asciiInverted !== undefined ? { ai: t.asciiInverted } : {}),
     oe: t.overlayEnabled,
     oo: t.overlayOpacity,
 });
@@ -289,6 +293,10 @@ const decompressNomandBackground = (o: any): any => ({
     ...(o.lds !== undefined ? { lensDistortionSpread: o.lds } : {}),
     ...(o.ldb !== undefined ? { lensDistortionBulge: o.ldb } : {}),
     ...(o.ldd !== undefined ? { lensDistortionDispersion: o.ldd } : {}),
+    ...(o.as !== undefined ? { asciiScale: o.as } : {}),
+    ...(o.am !== undefined ? { asciiMotion: o.am } : {}),
+    ...(o.aoc !== undefined ? { asciiOriginalColors: o.aoc } : {}),
+    ...(o.ai !== undefined ? { asciiInverted: o.ai } : {}),
     overlayEnabled: o.oe !== undefined ? o.oe : DEFAULT_NOMAND_BACKGROUND_TUNING.overlayEnabled,
     overlayOpacity: o.oo !== undefined ? o.oo : DEFAULT_NOMAND_BACKGROUND_TUNING.overlayOpacity,
 });

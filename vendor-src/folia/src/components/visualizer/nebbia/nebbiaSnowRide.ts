@@ -1,7 +1,5 @@
-import { getDrumHits } from '../../../services/analysis/drumHits';
-import { getVocalEnvelope, type VocalEnvelope } from '../../../services/analysis/vocalEnvelope';
+import { getBeatEffectStrength, getBeatFxHeard, getDrumHits, getVocalEnvelope, isBeatEffectPlaying, type VocalEnvelope } from '../../../mineradio/local/localAnalysisBoundary';
 import { BEAT_EFFECT_IDS, beatEffectPartId } from '../../../services/beatFx/beatEffects';
-import { getBeatEffectStrength, getBeatFxHeard, isBeatEffectPlaying } from '../../../services/beatFx/beatFxLive';
 import type { NebbiaGlassMotion } from './nebbiaDrops';
 import { NebbiaDrumBumps } from './nebbiaDrumBumps';
 import { vocalEnvelopeEnergy } from './nebbiaHits';

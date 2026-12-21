@@ -16,7 +16,7 @@ import { NebbiaSpot } from './nebbiaSpot';
 import { loadNebbiaStrokes } from './nebbiaStrokes';
 import type { NebbiaRuntimeInput, NebbiaSong, NebbiaTuning } from './types';
 import { hashVisualizerSeed } from '../visualizerSeedHash';
-import type { VocalEnvelope } from '../../../services/analysis/vocalEnvelope';
+import type { VocalEnvelope } from '../../../mineradio/local/localAnalysisBoundary';
 import { NebbiaDrizzleRide } from './nebbiaDrizzleRide';
 import { NebbiaSnowRide } from './nebbiaSnowRide';
 import { nebbiaFrameUniforms } from './nebbiaFrameUniforms';
@@ -26,7 +26,7 @@ import { NebbiaSnow } from './nebbiaSnow';
 import { NebbiaFireflies } from './nebbiaFireflies';
 import { NebbiaAquarium, type NebbiaAquaBeats } from './nebbiaAquarium';
 import { BEAT_EFFECT_IDS, beatEffectPartId } from '../../../services/beatFx/beatEffects';
-import { getBeatEffectStrength, getBeatFxEvents, getBeatFxHeard, isBeatEffectPlaying, isBeatFxReady } from '../../../services/beatFx/beatFxLive';
+import { getBeatEffectStrength, getBeatFxEvents, getBeatFxHeard, isBeatEffectPlaying, isBeatFxReady } from '../../../mineradio/local/localAnalysisBoundary';
 
 const AQUA_BEAT = BEAT_EFFECT_IDS.nebbiaAquaBeat;
 const AQUA_JELLY = beatEffectPartId(AQUA_BEAT, 'jelly'), AQUA_WEED = beatEffectPartId(AQUA_BEAT, 'weed'), AQUA_BUBBLE = beatEffectPartId(AQUA_BEAT, 'bubble');

@@ -3,7 +3,7 @@ import type { NebbiaGlassMotion } from './nebbiaDrops';
 import type { NebbiaSegments } from './nebbiaSegments';
 import { lineRect, type LaidLine } from './nebbiaScene';
 import { createVisualizerRng, mixVisualizerSeed } from '../visualizerSeedHash';
-import { VOCAL_FPS, vocalEnvelopeEnergy, type VocalEnvelope } from '../../../services/analysis/vocalEnvelope';
+import { VOCAL_FPS, vocalEnvelopeEnergy, type VocalEnvelope } from '../../../mineradio/local/localAnalysisBoundary';
 
 export { vocalEnvelopeEnergy };
 
