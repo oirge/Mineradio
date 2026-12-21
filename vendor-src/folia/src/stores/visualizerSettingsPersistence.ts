@@ -749,6 +749,7 @@ export const resolveNomandBackgroundEffect = (value: unknown): NomandBackgroundE
         || value === 'paper-texture'
         || value === 'halftone-dots'
         || value === 'lens-distortion'
+        || value === 'ascii'
         || value === 'dithering'
         ? value
         : DEFAULT_NOMAND_BACKGROUND_TUNING.effect
@@ -829,6 +830,18 @@ export const resolveStoredNomandBackgroundTuning = (
         parsed.lensDistortionDispersion,
         DEFAULT_NOMAND_BACKGROUND_TUNING.lensDistortionDispersion,
     ),
+    asciiScale: clampNomandEffectValue(
+        parsed.asciiScale,
+        DEFAULT_NOMAND_BACKGROUND_TUNING.asciiScale,
+        0.5,
+        2,
+    ),
+    asciiMotion: clampNomandEffectValue(
+        parsed.asciiMotion,
+        DEFAULT_NOMAND_BACKGROUND_TUNING.asciiMotion,
+    ),
+    asciiOriginalColors: parsed.asciiOriginalColors ?? DEFAULT_NOMAND_BACKGROUND_TUNING.asciiOriginalColors,
+    asciiInverted: parsed.asciiInverted ?? DEFAULT_NOMAND_BACKGROUND_TUNING.asciiInverted,
     overlayEnabled: typeof parsed.overlayEnabled === 'boolean'
         ? parsed.overlayEnabled
         : DEFAULT_NOMAND_BACKGROUND_TUNING.overlayEnabled,

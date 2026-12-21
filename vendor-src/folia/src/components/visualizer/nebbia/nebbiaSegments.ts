@@ -7,6 +7,13 @@
 /** 每段 6 个数：x0, y0, x1, y1, 线宽（遮罩像素）, 亮度 0..1。 */
 export const SEGMENT_FLOATS = 6;
 
+/** 点 (x, y) 到第 p 段（segs[p..p+3] 是两头；雪窗、凝露和歌词的水联动时用）的距离。 */
+export const segDist = (x: number, y: number, segs: readonly number[], p: number): number => {
+    const ax = segs[p], ay = segs[p + 1], dx = segs[p + 2] - ax, dy = segs[p + 3] - ay, l2 = dx * dx + dy * dy;
+    const u = l2 > 0 ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / l2)) : 0;
+    return Math.hypot(x - ax - dx * u, y - ay - dy * u);
+};
+
 export class NebbiaSegments {
     data = new Float32Array(SEGMENT_FLOATS * 4096);
     /** 这一帧收了几段。 */
@@ -43,6 +50,20 @@ export class NebbiaSegments {
         for (let i = 2; i < p.length; i += 2) {
             if (Number.isNaN(p[i]) || Number.isNaN(p[i - 2])) continue;
             this.push(p[i - 2], p[i - 1], p[i], p[i + 1], w, v);
+        }
+        p.length = 0;
+    }
+
+    /**
+     * 描当前路径，每一段的宽 = base × 两端倍数 rel 的平均（rel 按路径点的序号取，超出的用最后一个），不小于 minWidth（宽度在当前变换下）。
+     * 相邻段宽度不同时圆头线段互相盖住，接缝处不会有缺口。
+     */
+    strokeProfile(rel: readonly number[], base: number, minWidth: number, v: number) {
+        const p = this.path, last = rel.length - 1;
+        for (let i = 2, j = 1; i < p.length; i += 2, j += 1) {
+            if (Number.isNaN(p[i]) || Number.isNaN(p[i - 2])) continue;
+            const w = Math.max(minWidth, base * (rel[Math.min(j - 1, last)] + rel[Math.min(j, last)]) * 0.5);
+            this.push(p[i - 2], p[i - 1], p[i], p[i + 1], w * this.k, v);
         }
         p.length = 0;
     }

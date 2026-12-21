@@ -1,9 +1,9 @@
 import type { NebbiaGlassMotion } from './nebbiaDrops';
 import { NebbiaDrumBumps } from './nebbiaDrumBumps';
-import { getDrumHits } from '../../../mineradio/local/localAnalysisBoundary';
-import { getVocalEnvelope, type VocalEnvelope } from '../../../mineradio/local/localAnalysisBoundary';
+import { getDrumHits } from '../../../services/analysis/drumHits';
+import { getVocalEnvelope, type VocalEnvelope } from '../../../services/analysis/vocalEnvelope';
 import { BEAT_EFFECT_IDS, beatEffectPartId } from '../../../services/beatFx/beatEffects';
-import { getBeatEffectStrength, getBeatFxHeard, isBeatEffectPlaying } from '../../../mineradio/local/localAnalysisBoundary';
+import { getBeatEffectStrength, getBeatFxHeard, isBeatEffectPlaying } from '../../../services/beatFx/beatFxLive';
 
 // src/components/visualizer/nebbia/nebbiaDrizzleRide.ts
 // 智能动感模式「疏雨轻车」每帧读的那一份（从 createNebbiaRuntime.ts 拆出）：开着时车跟底鼓颠、雨跟人声轨，

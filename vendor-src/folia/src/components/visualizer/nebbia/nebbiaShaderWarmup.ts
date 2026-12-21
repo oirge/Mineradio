@@ -1,4 +1,5 @@
 import { useVisualSettings } from '../../../mineradio/local/useVisualSettings';
+import { nebbiaWindowScene } from './nebbiaBehind';
 import { canRenderFogToFloat, NebbiaProgramBuild } from './nebbiaPrograms';
 import nebbiaTuning from './tuning';
 
@@ -34,7 +35,7 @@ export const warmNebbiaShaders = (): void => {
     const startedAt = performance.now();
     // 窗外是哪套场景、玻璃是哪种是着色器变体：按保存的那套编
     const saved = nebbiaTuning.read(useVisualSettings.getState().tunings);
-    const scene = saved.behind === 'aquarium' ? 'aquarium' : 'night';
+    const scene = nebbiaWindowScene(saved.behind);
     const build = new NebbiaProgramBuild(gl, canRenderFogToFloat(gl), scene, saved.glass);
     const finish = (outcome: string, error?: unknown) => {
         gl.getExtension('WEBGL_lose_context')?.loseContext();

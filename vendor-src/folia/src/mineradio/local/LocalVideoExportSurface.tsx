@@ -76,7 +76,7 @@ function Surface({ initial, assets, signal }: { initial: VideoExportInitial; ass
             await document.fonts.ready;
             // Imperative GPU runtimes finish after their React component commits. Machi and Metaphor keep
             // their canvases hidden until the first frame is drawn; Pixi attaches last.
-            const canvasMode = ['fume', 'machi', 'metaphor', 'tempera', 'sonnet', 'diorama', 'lumiere'].includes(visuals.mode);
+            const canvasMode = ['fume', 'machi', 'metaphor', 'tempera', 'sonnet', 'diorama', 'lumiere', 'tune'].includes(visuals.mode);
             const deadline = performance.now() + 45_000;
             let stable = 0;
             while (!signal.aborted) {

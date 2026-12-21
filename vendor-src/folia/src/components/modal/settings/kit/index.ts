@@ -9,4 +9,5 @@ export * from './Toggle';
 export * from './Tabs';
 export type { SettingsGroupDef } from '../schema';
 
+export * from './Link';
 export * from './Select';

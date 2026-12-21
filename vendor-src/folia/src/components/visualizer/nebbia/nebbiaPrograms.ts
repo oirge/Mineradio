@@ -1,13 +1,16 @@
 import { checkLinked, compileShader, startProgram } from './nebbiaGlUtils';
 import { NEBBIA_MASK_FS, NEBBIA_MASK_VS } from './nebbiaMaskGl';
 import { NEBBIA_BLD_FILL_FS, NEBBIA_NOISE_FS, NEBBIA_SPRITE_FS, NEBBIA_SPRITE_VS, NEBBIA_VS, nebbiaSceneShaders } from './nebbiaShaders';
+import { NEBBIA_FLAKE_FS, NEBBIA_FLAKE_VS } from './nebbiaSnowGl';
+import { NEBBIA_FIREFLY_FS, NEBBIA_FIREFLY_VS } from './nebbiaFireflyGl';
 import type { NebbiaGlass, NebbiaWindowScene } from './types';
 
 // src/components/visualizer/nebbia/nebbiaPrograms.ts
-// 雾笺的六个着色器程序（雾的预渲染、主画面、水珠精灵、擦痕遮罩、楼群缓存的补画、静态噪声纹理）在后台编：有 KHR_parallel_shader_compile 时提交了不等，
+// 雾笺的着色器程序（雾的预渲染、主画面、水珠精灵、擦痕遮罩、楼群缓存的补画、静态噪声纹理、雪花、萤虫）在后台编：有 KHR_parallel_shader_compile 时提交了不等，
 // 每帧问一次编好没有，编好才查链接结果（查结果会一直等到编完，D3D11 上冷编要将近 1 秒）；没有这个扩展就当场等。
 // 运行时（nebbiaGl.ts）和启动时的预热（nebbiaShaderWarmup.ts）都从这里编：源码、属性位置一样，GPU 进程的程序缓存才对得上。
-// 雾的预渲染和主画面按窗外场景编（街景或水族箱）；楼群缓存的补画只有街景要。
+// 雾的预渲染和主画面按窗外场景编（街景或水族箱）；楼群缓存的补画两套街景（雨夜、雪夜）都要；
+// 雪花（nebbiaSnowGl.ts）在雪窗或雪夜街道要（雪夜就是为了窗外下雪），玻璃上的萤虫（nebbiaFireflyGl.ts）只有凝露要。
 
 export interface NebbiaPrograms {
     /** 雾的预渲染；不能渲染到浮点纹理时没有（主画面自己算雾）。 */
@@ -20,6 +23,10 @@ export interface NebbiaPrograms {
     bldFill: WebGLProgram | null;
     /** 算静态噪声纹理（nebbiaNoiseTex.ts）。 */
     noise: WebGLProgram;
+    /** 雪夜街道或融雪玻璃的雪花（nebbiaSnowGl.ts），窗外的落雪和贴窗的雪都在这一套里；别的没有。 */
+    flake: WebGLProgram | null;
+    /** 凝露玻璃上的萤虫（nebbiaFireflyGl.ts）；别的玻璃没有。 */
+    firefly: WebGLProgram | null;
 }
 
 type ParallelCompile = { COMPLETION_STATUS_KHR: number };
@@ -59,8 +66,11 @@ export class NebbiaProgramBuild {
             main: startProgram(gl, vs, frag(fogToFloat ? shaders.main : shaders.mainFallback), { aPos: 0 }),
             sprite: startProgram(gl, compileShader(gl, gl.VERTEX_SHADER, NEBBIA_SPRITE_VS), frag(NEBBIA_SPRITE_FS), { aCorner: 0, aRect: 1, aParam: 2 }),
             mask: startProgram(gl, compileShader(gl, gl.VERTEX_SHADER, NEBBIA_MASK_VS), frag(NEBBIA_MASK_FS), { aCorner: 0, aSeg: 1, aParam: 2 }),
-            bldFill: scene === 'night' ? startProgram(gl, vs, frag(NEBBIA_BLD_FILL_FS), { aPos: 0 }) : null,
+            bldFill: scene !== 'aquarium' ? startProgram(gl, vs, frag(NEBBIA_BLD_FILL_FS), { aPos: 0 }) : null,
             noise: startProgram(gl, vs, frag(NEBBIA_NOISE_FS), { aPos: 0 }),
+            // 雪夜街道窗外的落雪和融雪玻璃上贴窗的雪都在雪花程序里画
+            flake: scene === 'snowNight' || glass === 'snow' ? startProgram(gl, compileShader(gl, gl.VERTEX_SHADER, NEBBIA_FLAKE_VS), frag(NEBBIA_FLAKE_FS), { aCorner: 0, aA: 1, aB: 2, aC: 3 }) : null,
+            firefly: glass === 'dew' ? startProgram(gl, compileShader(gl, gl.VERTEX_SHADER, NEBBIA_FIREFLY_VS), frag(NEBBIA_FIREFLY_FS), { aCorner: 0, aA: 1, aB: 2, aC: 3 }) : null,
         };
     }
 
@@ -68,7 +78,7 @@ export class NebbiaProgramBuild {
     poll(): boolean {
         if (this.done) return true;
         const { gl, parallel } = this;
-        const list = [this.programs.fog, this.programs.main, this.programs.sprite, this.programs.mask, this.programs.bldFill, this.programs.noise].filter((p): p is WebGLProgram => !!p);
+        const list = [this.programs.fog, this.programs.main, this.programs.sprite, this.programs.mask, this.programs.bldFill, this.programs.noise, this.programs.flake, this.programs.firefly].filter((p): p is WebGLProgram => !!p);
         if (parallel && !list.every(p => gl.getProgramParameter(p, parallel.COMPLETION_STATUS_KHR))) return false;
         for (const p of list) checkLinked(gl, p);
         // 链接好了，着色器对象不再要：删掉（挂在程序上的等程序删了才真正释放）
