@@ -1,3 +1,8 @@
+# v2.9.8 依赖安全修复与文档基线维护
+
+- 修复 `vendor-src/folia` 依赖树中的两项高危漏洞（`axios` 升级至 `^1.23.0` 修复 `GHSA-6746-99mh-37fc`，`parse5` 覆写为 `8.1.1` 修复 `GHSA-wp8c-jm64-5g84`），`npm run audit:security` 双锁文件高危/严重漏洞均为 0。
+- 版本说明见 `CHANGELOG.md`，实际资产与发布时间见 [v2.9.8 发布页](https://github.com/oirge/Mineradio/releases/tag/v2.9.8)。
+
 # v2.9.7 Folia 上游视觉与歌词解析同步
 
 - 同步 Folia 上游（截至 `20381e2`）适用于嵌入式本地播放器的核心更新：新增「调谐」（Tune）像素/字符画歌词样式（PR #1474/#1482/#1483），升级「雾笺」（Nebbia）昼景/雪夜街道、融雪玻璃与凝露流萤（PR #1473，不含专有模型权重的 `fontStrokes`），新增「漫游」（Nomand）WebGL2 ASCII 字符画背景效果（PR #1352），并修复 LRC 整秒与双中括号行首时间戳解析（PR #1445）。

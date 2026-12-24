@@ -2,9 +2,9 @@
 
 这个文件是给后续接管本工作区的 AI 看的。每次完成一个任务后，都要更新本文件的「已完成工作日志」和「未完成/待确认事项」，让下一位接手者能快速知道用户偏好、当前状态和最近做过什么。
 
-## 当前权威入口（2026-12-21）
+## 当前权威入口（2026-12-24）
 
-- 当前源码为 `v2.9.7`，基于 `v2.9.6`（`8fe6a11e`）同步 Folia 上游「调谐」歌词样式、Nebbia 昼景/雪夜与融雪玻璃、Nomand ASCII 背景及 LRC 时间戳修复。公开版本请核对 [GitHub Latest](https://github.com/oirge/Mineradio/releases/latest)。
+- 当前源码为 `v2.9.8`，基于 `v2.9.7`（`d56f0cdb`）修复 `vendor-src/folia` 高危依赖漏洞（`axios`、`parse5`）并同步文档基线。公开版本请核对 [GitHub Latest](https://github.com/oirge/Mineradio/releases/latest)。
 - **仓库与身份**：远端以 `https://github.com/oirge/Mineradio.git` 为准；安装身份 `com.mineradio.desktop.oirge`（`Mineradio 二创` / `Mineradio-oirge`），用户数据目录 `%APPDATA%\Mineradio-oirge` 不可变更。
 - **历史日志归档**：2026-06 至 2026-11 的完整会话与发布日志已归档至 `docs/archive/AI_HANDOFF_ARCHIVE.md`。
 
@@ -69,6 +69,15 @@
 这个目录是人工归档区，不参与软件更新流程。
 
 ## 已完成工作日志
+
+### 2026-12-24（Folia 依赖安全修复与工作区整理）
+
+- 修复 `vendor-src/folia` 两个未豁免高危依赖漏洞：将 `axios` 升级至 `^1.23.0`（修复 `GHSA-6746-99mh-37fc`），并在 `overrides` 中固定 `parse5` 为 `8.1.1`（修复 `GHSA-wp8c-jm64-5g84`），`npm run audit:security` 双锁文件高危/严重漏洞归零通过。
+- 同步 `AGENTS.md`、`docs/PROJECT_MEMORY.md`、`AI_HANDOFF.md` 至 `v2.9.7` 基线，清理已合入的本地旧分支及临时验证日志。
+
+### 2026-12-21（v2.9.7 同步 Folia 上游视觉与歌词解析更新）
+
+- 基于 `v2.9.6`（`8fe6a11e`）同步 Folia 上游 PR（#1352/#1445/#1473/#1474/#1482/#1483）：新增「调谐」像素歌词样式，升级 Nebbia 昼景/雪夜与融雪玻璃效果、Nomand ASCII 背景，并修复 LRC 整秒与双中括号行首时间戳解析，合并 PR #220（`d56f0cdb`）。
 
 ### 2026-12-14（v2.9.6 桌面歌词与托盘恢复）
 
