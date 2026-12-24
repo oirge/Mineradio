@@ -4,7 +4,7 @@
 
 ## Stable Project Facts
 
-- 当前源码为 `v2.9.6`，基于 `v2.9.5`（PR #218 合并为 `8da7d434`，发行提交 `41d60569`），沿用 Electron `45.7.0`。
+- 当前源码为 `v2.9.8`，基于 `v2.9.7`（PR #220 合并为 `d56f0cdb`）修复 `vendor-src/folia` 高危依赖漏洞（`axios`、`parse5`）并同步文档基线，沿用 Electron `45.7.0`。
 - GitHub 仓库：`https://github.com/oirge/Mineradio.git`（本地检出路径随机器变化，不要硬编码旧路径）。
 - 安装身份与数据身份：`appId` 为 `com.mineradio.desktop.oirge`、`productName` / 快捷方式为 `Mineradio 二创`、`executableName` 为 `Mineradio-oirge`；用户数据目录固定为 `%APPDATA%\Mineradio-oirge`（由 `tests/coexist-with-upstream-install.test.js` 钉住，绝不可更改）。
 - 发布分支规则：`main` 是发布线，发版走 `release/vX.Y.Z`（或功能分支）+ PR，**必须用 merge commit 合并（绝不 squash）**，annotated tag 固定在发布提交上。Windows x64 NSIS 只发布安装器、blockmap、`latest.yml` 和 SHA256 清单。
