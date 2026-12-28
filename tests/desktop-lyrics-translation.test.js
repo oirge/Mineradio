@@ -95,9 +95,10 @@ test('late translation and subtitle toggles preserve the original line sweep and
     replayLineAnimation: () => { lineAnimations += 1; },
   };
   vm.createContext(context);
-  vm.runInContext([
+  vm.runInContext('var translationWordSegmenter = null; var translationGraphemeSegmenter = null;\n' + [
     'clamp', 'normalizeRows', 'normalizeDesktopStateText',
-    'lyricScrollInitialHoldMs', 'syncLyricText', 'currentDisplayProgress',
+    'lyricScrollInitialHoldMs', 'lyricTextUnits', 'lyricTranslationParts',
+    'setLyricTranslationContent', 'syncLyricText', 'currentDisplayProgress',
   ].map(readOverlayFunction).join('\n'), context);
   const sync = () => vm.runInContext('syncLyricText()', context);
 

@@ -16,6 +16,7 @@
       --lyric-line-height:1;
       --lyric-size:58px;
       --lyric-progress:0%;
+      --lyric-progress-num:0;
       --lyric-feather:5.5%;
       --lyric-fit-x:1;
       --lyric-scroll-x:0px;
@@ -118,6 +119,26 @@
         color-mix(in srgb,var(--lyric-highlight) 84%,var(--lyric-glow)) var(--lyric-progress),
         var(--lyric-glow) calc(var(--lyric-progress) + max(2.4%,var(--lyric-feather) * .70)),
         var(--lyric-primary) calc(var(--lyric-progress) + var(--lyric-feather) * 1.35),
+        var(--lyric-primary) 100%);
+      -webkit-background-clip:text;
+      background-clip:text;
+      -webkit-text-fill-color:transparent;
+    }
+    /* 译文按词（中文按字词）共用宿主逐字进度：每个词块各自计算自己的填充比例，
+       换行后仍按阅读顺序逐字点亮，而不是整块译文同时从左向右扫。 */
+    .lyric-translation .lyric-word{
+      --tr-fill:clamp(0%,calc((var(--lyric-progress-num) - var(--tr-start,0)) * var(--tr-inv,0) * 1%),100%);
+      --tr-feather:min(var(--lyric-feather),var(--tr-fill));
+      --tr-glow:min(max(2.4%,calc(var(--lyric-feather) * .70)),var(--tr-fill));
+      --tr-tail:min(calc(var(--lyric-feather) * 1.35),var(--tr-fill));
+    }
+    body.highlight .lyric-translation .lyric-word,body.flowing .lyric-translation .lyric-word{
+      background:linear-gradient(90deg,
+        var(--lyric-highlight) 0%,
+        var(--lyric-highlight) max(0%,calc(var(--tr-fill) - var(--tr-feather))),
+        color-mix(in srgb,var(--lyric-highlight) 84%,var(--lyric-glow)) var(--tr-fill),
+        var(--lyric-glow) calc(var(--tr-fill) + var(--tr-glow)),
+        var(--lyric-primary) calc(var(--tr-fill) + var(--tr-tail)),
         var(--lyric-primary) 100%);
       -webkit-background-clip:text;
       background-clip:text;
@@ -344,6 +365,7 @@
     var lastHotBoundsAt = 0;
     var lastHotBoundsSignature = '';
     var lastProgressVar = '';
+    var lastProgressNumVar = '';
     var lastStageTransform = '';
     var lastScrollX = '';
     var overlayRenderPaused = document.hidden === true;
@@ -898,6 +920,100 @@
       void line.offsetWidth;
       line.classList.add('in');
     }
+    var translationWordSegmenter = null;
+    var translationGraphemeSegmenter = null;
+    function lyricTextUnits(text) {
+      text = String(text || '');
+      if (!text) return 0;
+      if (typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function') {
+        try {
+          if (!translationGraphemeSegmenter) {
+            translationGraphemeSegmenter = new Intl.Segmenter(undefined, { granularity:'grapheme' });
+          }
+          var units = 0;
+          var iterator = translationGraphemeSegmenter.segment(text);
+          var step = iterator.next();
+          while (!step.done) {
+            units++;
+            step = iterator.next();
+          }
+          return units;
+        } catch (e) {}
+      }
+      return Array.from(text).length;
+    }
+    function lyricTranslationParts(text) {
+      text = String(text || '');
+      var parts = [];
+      if (typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function') {
+        try {
+          if (!translationWordSegmenter) {
+            translationWordSegmenter = new Intl.Segmenter(undefined, { granularity:'word' });
+          }
+          var iterator = translationWordSegmenter.segment(text);
+          var step = iterator.next();
+          while (!step.done) {
+            parts.push(String(step.value && step.value.segment || ''));
+            step = iterator.next();
+          }
+          if (parts.length) return parts;
+        } catch (e) {}
+      }
+      return text.match(/\s+|[^\s]+/g) || [];
+    }
+    function setLyricTranslationContent(text) {
+      text = String(text || '');
+      if (!text) {
+        lyricTranslation.textContent = '';
+        if (lyricTranslation.classList) lyricTranslation.classList.remove('tr-words');
+        return;
+      }
+      if (typeof document === 'undefined' || typeof document.createElement !== 'function'
+          || typeof document.createDocumentFragment !== 'function' || typeof document.createTextNode !== 'function') {
+        lyricTranslation.textContent = text;
+        return;
+      }
+      var totalUnits = lyricTextUnits(text);
+      var parts = lyricTranslationParts(text);
+      if (!totalUnits || !parts.length) {
+        lyricTranslation.textContent = text;
+        return;
+      }
+      var fragment = document.createDocumentFragment();
+      var joined = '';
+      var passedUnits = 0;
+      for (var i = 0; i < parts.length; i++) {
+        var partText = parts[i];
+        var units = lyricTextUnits(partText);
+        var start = passedUnits / totalUnits * 100;
+        var end = (passedUnits + units) / totalUnits * 100;
+        passedUnits += units;
+        joined += partText;
+        if (!partText) continue;
+        if (!/\S/.test(partText)) {
+          fragment.appendChild(document.createTextNode(partText));
+          continue;
+        }
+        var word = document.createElement('span');
+        word.className = 'lyric-word';
+        word.textContent = partText;
+        var span = end - start;
+        if (word.style && typeof word.style.setProperty === 'function') {
+          word.style.setProperty('--tr-start', start.toFixed(3));
+          word.style.setProperty('--tr-inv', span > 0 ? (100 / span).toFixed(3) : '0');
+        }
+        fragment.appendChild(word);
+      }
+      // 分段器漏字时退回整段译文，至少保证文字完整。
+      if (joined !== text) {
+        lyricTranslation.textContent = text;
+        if (lyricTranslation.classList) lyricTranslation.classList.remove('tr-words');
+        return;
+      }
+      lyricTranslation.textContent = '';
+      lyricTranslation.appendChild(fragment);
+      if (lyricTranslation.classList) lyricTranslation.classList.add('tr-words');
+    }
     function syncLyricText() {
       var text = normalizeDesktopStateText(state.text, state.rows);
       if (state.translation !== normalizedTranslationSource) {
@@ -929,7 +1045,7 @@
       }
       if (translationChanged) {
         lastTranslationText = translation;
-        lyricTranslation.textContent = translation;
+        setLyricTranslationContent(translation);
         lyricTranslation.hidden = !translation;
       }
       lastLineRect = null;
@@ -1511,10 +1627,15 @@
       var now = nowMs * .001;
       if (state.enabled) {
         var progress = currentDisplayProgress();
-        var nextProgress = (progress * 100).toFixed(2) + '%';
+        var progressNumber = (progress * 100).toFixed(2);
+        var nextProgress = progressNumber + '%';
         if (nextProgress !== lastProgressVar) {
           lastProgressVar = nextProgress;
           setRootVar('--lyric-progress', nextProgress);
+        }
+        if (progressNumber !== lastProgressNumVar) {
+          lastProgressNumVar = progressNumber;
+          setRootVar('--lyric-progress-num', progressNumber);
         }
         var offlineMotion = tickDesktopBeatMap(currentDesktopPlaybackTime(nowMs), dt);
         var motion = updateMotion(now, offlineMotion);
