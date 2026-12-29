@@ -1,3 +1,10 @@
+# v2.9.9 桌面歌词译文逐字同步高亮与依赖安全修复
+
+- 桌面歌词译文跟随原文逐字进度同步高亮：使用 `Intl.Segmenter` 按中文词语/英文单词分段，多行译文按阅读顺序逐块点亮，块内保持金色到青色的连续渐变。
+- 原文的逐字高亮、滚动、双行发光与布局参数保持不变；无 `Intl.Segmenter` 时回退到兼容分段，分段拼接异常时退回整段译文避免漏字。
+- 修复 `vendor-src/folia` 依赖树中 `node-forge` 的两项高危安全公告（`GHSA-9qhm-wq3j-j774`、`GHSA-q5xr-2c22-5qfr`），通过 `overrides` 固定 `1.6.0`；`npm run audit:security` 双锁文件高危/严重漏洞均为 0。
+- 版本说明见 `CHANGELOG.md`，实际资产与发布时间见 [v2.9.9 发布页](https://github.com/oirge/Mineradio/releases/tag/v2.9.9)。
+
 # v2.9.8 依赖安全修复与文档基线维护
 
 - 修复 `vendor-src/folia` 依赖树中的两项高危漏洞（`axios` 升级至 `^1.23.0` 修复 `GHSA-6746-99mh-37fc`，`parse5` 覆写为 `8.1.1` 修复 `GHSA-wp8c-jm64-5g84`），`npm run audit:security` 双锁文件高危/严重漏洞均为 0。
