@@ -2,9 +2,9 @@
 
 这个文件是给后续接管本工作区的 AI 看的。每次完成一个任务后，都要更新本文件的「已完成工作日志」和「未完成/待确认事项」，让下一位接手者能快速知道用户偏好、当前状态和最近做过什么。
 
-## 当前权威入口（2026-12-24）
+## 当前权威入口（2026-12-29）
 
-- 当前源码为 `v2.9.8`，基于 `v2.9.7`（`d56f0cdb`）修复 `vendor-src/folia` 高危依赖漏洞（`axios`、`parse5`）并同步文档基线。公开版本请核对 [GitHub Latest](https://github.com/oirge/Mineradio/releases/latest)。
+- 当前源码为 `v2.9.9`，基于 `v2.9.8`（`855e0521`）为桌面歌词译文加入跟随原文进度的逐字/逐词同步高亮，并修复 Folia 依赖树中 `node-forge` 的高危安全公告。公开版本请核对 [GitHub Latest](https://github.com/oirge/Mineradio/releases/latest)。
 - **仓库与身份**：远端以 `https://github.com/oirge/Mineradio.git` 为准；安装身份 `com.mineradio.desktop.oirge`（`Mineradio 二创` / `Mineradio-oirge`），用户数据目录 `%APPDATA%\Mineradio-oirge` 不可变更。
 - **历史日志归档**：2026-06 至 2026-11 的完整会话与发布日志已归档至 `docs/archive/AI_HANDOFF_ARCHIVE.md`。
 
@@ -69,6 +69,12 @@
 这个目录是人工归档区，不参与软件更新流程。
 
 ## 已完成工作日志
+
+### 2026-12-29（v2.9.9 桌面歌词译文逐字同步高亮）
+
+- 为桌面歌词译文新增跟随原文进度的逐字/逐词高亮：中文按字词、英文按单词分段，多行译文按阅读顺序逐块点亮，并保持原文逐字高亮、滚动、双行发光与布局不变。
+- 本地 Node 回归 1893 项中的 1892 项通过（1 项可选性能基准跳过），无头浏览器复验中英文译文与原文同步点亮。发布走 `release/v2.9.9` PR 与新建的 annotated tag。
+- 同时将 `vendor-src/folia` 的 `node-forge` 覆写至 `1.6.0`，修复 `GHSA-9qhm-wq3j-j774` 与 `GHSA-q5xr-2c22-5qfr` 两项高危公告；`npm run audit:security` 双锁文件高危/严重漏洞均为 0。
 
 ### 2026-12-24（Folia 依赖安全修复与工作区整理）
 
