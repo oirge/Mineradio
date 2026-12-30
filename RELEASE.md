@@ -1,5 +1,7 @@
 # v2.9.9 桌面歌词译文逐字同步高亮与依赖安全修复
 
+- Windows 打包通过 electron-builder 自带的 `UninstallerReader` 直接提取卸载器，检查类型、长度和 CRC 后再嵌入正式安装包。临时生成器不再以正式安装包的文件名落盘或运行。发布流程在 GitHub 托管 Windows 系统上检查正式安装器的欢迎页，不执行安装。
+- 桌面端和 Folia 的 `tar` 统一锁定为 `8.2.3`，修复 `GHSA-q6pp-gp3x-fc7h` 与 `GHSA-qxp6-2fh7-hvwj`。
 - 桌面歌词译文跟随原文逐字进度同步高亮：使用 `Intl.Segmenter` 按中文词语/英文单词分段，多行译文按阅读顺序逐块点亮，块内保持金色到青色的连续渐变。
 - 原文的逐字高亮、滚动、双行发光与布局参数保持不变；无 `Intl.Segmenter` 时回退到兼容分段，分段拼接异常时退回整段译文避免漏字。
 - 修复 `vendor-src/folia` 依赖树中 `node-forge` 的两项高危安全公告（`GHSA-9qhm-wq3j-j774`、`GHSA-q5xr-2c22-5qfr`），通过 `overrides` 固定 `1.6.0`；`npm run audit:security` 双锁文件高危/严重漏洞均为 0。

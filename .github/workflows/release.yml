@@ -113,6 +113,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Private translation configuration is missing or invalid' }
       - name: Build Windows installer
         run: npm run build:win
+      - name: Verify NSIS installer reaches the welcome page
+        timeout-minutes: 2
+        shell: pwsh
+        run: ./scripts/verify-installer-startup.ps1
       - name: Verify bundled default translation configuration
         run: node scripts/check-default-translation-bundle.mjs
       - name: Verify translation model selection and retry behavior
