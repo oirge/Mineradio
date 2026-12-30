@@ -43,6 +43,13 @@ function resolveRcedit(projectDir) {
 module.exports = async function afterPack(context) {
   if (context.electronPlatformName !== 'win32') return;
 
+  if (process.platform === 'win32') {
+    const { configureNsisUninstaller } = require('./nsis-uninstaller');
+    for (const target of context.targets) {
+      if (target.name === 'nsis') configureNsisUninstaller(target);
+    }
+  }
+
   // 二创版把 win.executableName 改成了 Mineradio-oirge，好和原项目的 Mineradio.exe 共存。
   // exe 名以 win.executableName 为准（本地打包实测 appInfo.productFilename 也跟着它走，
   // 但那是 electron-builder 的内部约定），这里显式按 executableName 找，并逐个确认文件真的存在。
