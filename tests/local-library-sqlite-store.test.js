@@ -145,13 +145,14 @@ test('a snapshot missing rows from an older scan is rejected until a rescan repa
       probe.close();
     }
     assert.deepEqual(handle.loadRoot(root), { ok: false, error: 'LOCAL_LIBRARY_DB_SNAPSHOT_INCOMPLETE' });
+    assert.deepEqual(handle.loadRoot(root, { index: false }), { ok: false, error: 'LOCAL_LIBRARY_DB_SNAPSHOT_INCOMPLETE' });
     assert.equal(handle.loadRoot(root, { snapshot: false }).ok, true);
     await handle.syncRoot(payload);
     assert.equal(handle.loadRoot(root).files.length, 2);
   });
 });
 
-test('已有文件快照时 SQLite 只返回保存过的音频索引', async () => {
+test('SQLite 可分别只读文件快照或只读保存过的音频索引', async () => {
   await withStore(async (handle) => {
     const root = 'D:\\Music';
     const indexed = scanEntry('indexed.mp3');
@@ -161,13 +162,130 @@ test('已有文件快照时 SQLite 只返回保存过的音频索引', async () 
     assert.equal(result.saved, 1);
 
     const full = handle.loadRoot(root);
+    const snapshot = handle.loadRoot(root, { index: false });
     const index = handle.loadRoot(root, { snapshot: false });
     assert.equal(full.files.length, 3);
     assert.equal(full.directories.length, 1);
+    assert.deepEqual(snapshot.directories, full.directories);
+    assert.deepEqual(snapshot.files.map(row => ({ ...row })), full.files.map(row => ({
+      rel_path: row.rel_path, name: row.name, ext: row.ext, mime: row.mime, size: row.size, mtime: row.mtime,
+    })));
     assert.deepEqual(index.files, [full.files[0]]);
     assert.deepEqual(index.directories, []);
     assert.equal(index.fileCount, full.fileCount);
     assert.equal(index.indexSavedAt, full.indexSavedAt);
+  });
+});
+
+test('增量同步跨批次仅更新改写的文件行，保留其余歌曲的索引', async () => {
+  await withStore(async handle => {
+    const root = 'D:\\Music';
+    const files = Array.from({ length: 4001 }, (_, i) => scanEntry(i + '.mp3'));
+    await handle.syncRoot(scanPayload(root, files));
+    const saved = handle.saveIndexRecords(root, [
+      { key: files[0].songKey, name: '保留的标题', updatedAt: 123 },
+      { key: files[4000].songKey, name: '过期的标题', updatedAt: 456 },
+    ]);
+    assert.equal(saved.saved, 2);
+
+    const { DatabaseSync } = require('node:sqlite');
+    const probe = new DatabaseSync(handle.filePath);
+    try {
+      probe.exec('CREATE TABLE updates (rel_path TEXT); '
+        + 'CREATE TRIGGER track_updates AFTER UPDATE ON files BEGIN INSERT INTO updates VALUES (NEW.rel_path); END;');
+      const payload = scanPayload(root, files, { scanMode: 'incremental' });
+      const unchanged = await handle.syncRoot(payload);
+      assert.equal(unchanged.total, files.length);
+      assert.equal(unchanged.removed, 0);
+      assert.equal(probe.prepare('SELECT count(*) AS n FROM updates').get().n, 0);
+
+      files[4000] = scanEntry('4000.mp3', { size: 2048, songKey: 'updated' });
+      const changed = await handle.syncRoot(payload);
+      assert.equal(changed.total, files.length);
+      assert.equal(changed.removed, 0);
+      assert.deepEqual(probe.prepare('SELECT rel_path FROM updates').all().map(row => row.rel_path), ['4000.mp3']);
+      const loaded = handle.loadRoot(root);
+      assert.equal(loaded.files[0].title, '保留的标题');
+      assert.equal(loaded.files[0].index_updated_at, 123);
+      assert.equal(loaded.files[4000].title, '');
+      assert.equal(loaded.files[4000].index_updated_at, 0);
+      assert.equal(loaded.files[4000].size, 2048);
+    } finally {
+      probe.close();
+    }
+  });
+});
+
+test('零改写增量同步后重开曲库，冻结时钟下扫描代号仍然递增', async t => {
+  t.mock.method(Date, 'now', () => 1750000000000);
+  await withStore(async (handle, directory) => {
+    const root = 'D:\\Music';
+    const files = [scanEntry('a.mp3'), scanEntry('b.mp3')];
+    await handle.syncRoot(scanPayload(root, files));
+    const previous = await handle.syncRoot(scanPayload(root, files, { scanMode: 'incremental' }));
+    handle.close();
+    const reopened = store.createLocalLibraryStore({ directory });
+    try {
+      const next = await reopened.syncRoot(scanPayload(root, [files[0]], { scanMode: 'incremental' }));
+      assert.ok(next.savedAt > previous.savedAt);
+      assert.equal(next.removed, 1);
+      assert.deepEqual(reopened.loadRoot(root).files.map(row => row.rel_path), ['a.mp3']);
+    } finally {
+      reopened.close();
+    }
+  });
+});
+
+test('增量扫描按完整清单处理增删和重排，截断后仍能恢复全量清理', async () => {
+  await withStore(async handle => {
+    const root = 'D:\\Music';
+    const a = scanEntry('a.mp3');
+    const b = scanEntry('b.mp3');
+    const c = scanEntry('c.mp3');
+    const d = scanEntry('d.mp3');
+    await handle.syncRoot(scanPayload(root, [a, b, c]));
+    const corrected = { ...b, mime: 'audio/mp3' };
+    const result = await handle.syncRoot(scanPayload(root, [c, corrected, d], { scanMode: 'incremental' }));
+    assert.equal(result.removed, 1);
+    const loaded = handle.loadRoot(root);
+    assert.deepEqual(loaded.files.map(row => row.rel_path), ['c.mp3', 'b.mp3', 'd.mp3']);
+    assert.equal(loaded.files[1].mime, corrected.mime);
+    await handle.syncRoot(scanPayload(root, [c], { scanMode: 'incremental', truncated: true }));
+    assert.equal(handle.loadRoot(root).files.length, 3);
+    const full = await handle.syncRoot(scanPayload(root, [b]));
+    assert.equal(full.removed, 2);
+    assert.deepEqual(handle.loadRoot(root).files.map(row => row.rel_path), ['b.mp3']);
+  });
+});
+
+test('增量清理失败时回滚目录和根摘要，解除故障后可重试', async () => {
+  await withStore(async handle => {
+    const root = 'D:\\Music';
+    const keep = scanEntry('keep.mp3');
+    await handle.syncRoot(scanPayload(root, [keep, scanEntry('removed.mp3')]));
+    const before = handle.loadRoot(root);
+    const payload = scanPayload(root, [keep], {
+      scanMode: 'incremental',
+      directories: [{ rel: '', mtime: 1800000000000 }],
+    });
+    const { DatabaseSync } = require('node:sqlite');
+    const probe = new DatabaseSync(handle.filePath);
+    try {
+      probe.exec("CREATE TRIGGER reject_prune BEFORE DELETE ON files BEGIN SELECT RAISE(ABORT, 'simulated prune failure'); END");
+      const failed = await handle.syncRoot(payload);
+      assert.equal(failed.ok, false);
+      assert.deepEqual(handle.loadRoot(root), before);
+      probe.exec('DROP TRIGGER reject_prune');
+      const retried = await handle.syncRoot(payload);
+      assert.equal(retried.ok, true);
+      assert.equal(retried.removed, 1);
+      const after = handle.loadRoot(root);
+      assert.equal(after.scanSignature, retried.signature);
+      assert.equal(after.directories[0].mtime, payload.directories[0].mtime);
+      assert.deepEqual(after.files.map(row => row.rel_path), ['keep.mp3']);
+    } finally {
+      probe.close();
+    }
   });
 });
 
