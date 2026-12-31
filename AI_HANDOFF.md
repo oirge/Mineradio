@@ -4,7 +4,7 @@
 
 ## 当前权威入口（2026-12-31）
 
-- 当前源码为 `v2.9.10`，基于 `v2.9.9`（`0941cefe`）减少大曲库同步时的重复写入。公开版本请核对 [GitHub Latest](https://github.com/oirge/Mineradio/releases/latest)。
+- 当前源码为 `v3.0.0`，基于 `v2.9.9`（`0941cefe`）减少大曲库同步时的重复写入。公开版本请核对 [GitHub Latest](https://github.com/oirge/Mineradio/releases/latest)。
 - **仓库与身份**：远端以 `https://github.com/oirge/Mineradio.git` 为准；安装身份 `com.mineradio.desktop.oirge`（`Mineradio 二创` / `Mineradio-oirge`），用户数据目录 `%APPDATA%\Mineradio-oirge` 不可变更。
 - **历史日志归档**：2026-06 至 2026-11 的完整会话与发布日志已归档至 `docs/archive/AI_HANDOFF_ARCHIVE.md`。
 
@@ -70,8 +70,9 @@
 
 ## 已完成工作日志
 
-### 2026-12-31（v2.9.10 减少大曲库同步的重复写入）
+### 2026-12-31（v3.0.0 优化大曲库增量同步）
 
+- 按用户指定使用 `v3.0.0` 发布首阶段曲库优化。`v2.9.10`（`6943c3a1`）为内部候选草稿，公开升级路径为 `v2.9.9` → `v3.0.0`。
 - `desktop/local-library-store.js` 在增量扫描取得完整清单后，跳过字段与排序都相同的文件记录。仍按整根扫描结果核对增删、更新排序与摘要，指纹变化时清除旧标签索引。
 - 复用既有 SQLite 数据库和同根串行队列，截断扫描保留未遍历到的文件。仅请求快照时按原排序取六列。目录、清理和摘要一起提交，文件仍按 4000 行分批提交。
 - 修复依赖审计阻断，两份锁文件的 js-yaml 更新到 4.3.3，Folia 的 ws 更新到 7.5.16 和 8.23.4。
