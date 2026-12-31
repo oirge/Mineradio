@@ -339,7 +339,7 @@ const INDEX_STATEMENTS = [
   'CREATE INDEX IF NOT EXISTS idx_files_root_fingerprint ON files(root_id, fingerprint)',
   'DROP INDEX IF EXISTS idx_files_song_key',
   'DROP INDEX IF EXISTS idx_files_fingerprint',
-  // seen_at 每次同步都会重写，而清理用的是 `seen_at<>?`（不可走索引），留着只是给每行加一次索引写。
+  // 全量扫描会重写 seen_at，清理用的 `seen_at<>?` 无法利用该索引。
   'DROP INDEX IF EXISTS idx_files_seen',
   'CREATE INDEX IF NOT EXISTS idx_files_path_key ON files(path_key)',
   'CREATE INDEX IF NOT EXISTS idx_files_artist ON files(root_id, artist)',
@@ -354,17 +354,19 @@ const INDEX_STATEMENTS = [
   'CREATE INDEX IF NOT EXISTS idx_lyrics_path_key ON lyrics(path_key)',
 ];
 
+const FILE_SCAN_COLUMNS = ['path_key', 'fingerprint', 'song_key', 'name', 'ext', 'mime', 'is_audio', 'size', 'mtime', 'sort_index'];
 const FILE_UPSERT_SQL = (() => {
-  const base = ['root_id', 'rel_path', 'path_key', 'fingerprint', 'song_key', 'name', 'ext', 'mime', 'is_audio', 'size', 'mtime', 'sort_index', 'seen_at'];
+  const base = ['root_id', 'rel_path', ...FILE_SCAN_COLUMNS, 'seen_at'];
   const keep = FILE_INDEX_COLUMNS.map((column) => column.name + '=CASE WHEN files.fingerprint=excluded.fingerprint THEN files.'
     + column.name + ' ELSE ' + (column.kind === 'text' ? "''" : '0') + ' END');
   // 指纹是「路径|大小|修改时间」，所以同一条 rel_path 指纹不变即同一份文件：保留已解析元数据，这正是快速启动的来源。
   return 'INSERT INTO files (' + base.join(', ') + ') VALUES (' + base.map(() => '?').join(', ') + ') '
     + 'ON CONFLICT(root_id, rel_path) DO UPDATE SET '
-    + ['path_key=excluded.path_key', 'song_key=excluded.song_key', 'name=excluded.name', 'ext=excluded.ext',
-      'mime=excluded.mime', 'is_audio=excluded.is_audio', 'size=excluded.size', 'mtime=excluded.mtime',
-      'sort_index=excluded.sort_index', 'seen_at=excluded.seen_at'].concat(keep, ['fingerprint=excluded.fingerprint']).join(', ');
+    + FILE_SCAN_COLUMNS.map((name) => name + '=excluded.' + name).concat('seen_at=excluded.seen_at', keep).join(', ');
 })();
+// 增量扫描只比较扫描提供的字段。单独变化的扫描代号不应触发文件行和关联索引的重写。
+const FILE_INCREMENTAL_UPSERT_SQL = FILE_UPSERT_SQL + ' WHERE '
+  + FILE_SCAN_COLUMNS.map((name) => 'files.' + name + ' IS NOT excluded.' + name).join(' OR ');
 
 // 定位条件拆成两条独立语句：`song_key=? OR fingerprint=?` 写在一句里会让 SQLite 放弃
 // idx_files_song_key / idx_files_fingerprint 改走整表扫描，几万首歌时每条索引记录都要扫一遍全表。
@@ -377,6 +379,7 @@ const FILE_ROOT_ROWS_SQL = 'SELECT rel_path, path_key, fingerprint, song_key, na
   + FILE_INDEX_COLUMNS.map((column) => column.name).join(', ') + ' FROM files WHERE root_id=?';
 const FILE_ROOT_ORDER_SQL = ' ORDER BY sort_index ASC, id ASC';
 const FILE_SELECT_SQL = FILE_ROOT_ROWS_SQL + FILE_ROOT_ORDER_SQL;
+const FILE_SNAPSHOT_SELECT_SQL = 'SELECT rel_path, name, ext, mime, size, mtime FROM files WHERE root_id=?' + FILE_ROOT_ORDER_SQL;
 const FILE_SAVED_INDEX_SELECT_SQL = FILE_ROOT_ROWS_SQL
   + " AND is_audio<>0 AND index_updated_at<>0 AND song_key<>''" + FILE_ROOT_ORDER_SQL;
 
@@ -398,8 +401,7 @@ function createLocalLibraryStore(options) {
   const sqlite = loadSqliteModule();
   const dbPath = toText(opts.filePath) || path.join(toText(opts.directory) || process.cwd(), LOCAL_LIBRARY_DB_FILE_NAME);
   const statementCache = new Map();
-  // 每个曲库根的 seen_at 高水位。清理靠「seen_at 与本轮时间戳不相等」判定删除，
-  // 所以本轮时间戳必须与库里已有的任何 seen_at 都不同，详见 nextSyncStamp。
+  // 每个曲库根的扫描代号必须与库里已有的任何 seen_at 都不同，详见 nextSyncStamp。
   const syncStampByRoot = new Map();
   let db = null;
   let openError = sqlite ? '' : 'SQLITE_UNAVAILABLE';
@@ -513,25 +515,21 @@ function createLocalLibraryStore(options) {
   /**
    * 取本轮同步的时间戳，保证与该曲库根里已有的任何 seen_at 都不相等。
    *
-   * 清理已删除文件用的是 `DELETE FROM files WHERE root_id=? AND seen_at<>?`，也就是把这个时间戳
-   * 当「本轮扫描代号」用。但 `Date.now()` 不是代号：Windows 上它的粒度可能有十几毫秒，两次扫描
+   * 全量扫描按 seen_at 清理，增量扫描还需核对跳过写入的行。但 `Date.now()` 的粒度可能有十几毫秒，两次扫描
    * 落在同一刻时，上一轮留下的行 seen_at 与本轮完全相同，于是被当成「本轮见过」躲过删除——
    * 删掉的歌永远留在库里。CI 上真的漏过一次（完整扫描 `removed` 应为 1 却是 0）。
    *
-   * 所以每个根维护一个高水位：进程内第一次同步该根时探一次库里的 `MAX(seen_at)`（那次同步本来
-   * 就要重写整根，多一条聚合查询可以忽略），之后只在内存里递增，不再查库。时钟回拨也安全，因为
-   * 取的是 `max(now, 高水位 + 1)`。
+   * 首次同步取根记录和文件行的最高代号，兼顾零文件写入的增量扫描和中断的分批写入。
+   * 之后只在内存里递增，时钟回拨也安全。
    * @param {number} rootId roots 表主键。
    * @returns {number} 严格大于该根已有全部 seen_at 的时间戳。
    */
   function nextSyncStamp(rootId) {
     let high = syncStampByRoot.get(rootId);
     if (high == null) {
-      high = 0;
-      const statement = prepare('SELECT MAX(seen_at) AS seen_at FROM files WHERE root_id=?');
-      if (statement) {
-        try { high = toInt((statement.get(rootId) || {}).seen_at); } catch (_e) { high = 0; }
-      }
+      const statement = prepare('SELECT saved_at, (SELECT MAX(seen_at) FROM files WHERE root_id=roots.id) AS seen_at FROM roots WHERE id=?');
+      const row = statement.get(rootId);
+      high = Math.max(toInt(row.saved_at), toInt(row.seen_at));
     }
     const now = Date.now();
     const stamp = now > high ? now : high + 1;
@@ -551,27 +549,45 @@ function createLocalLibraryStore(options) {
    * @returns {number} 写入条数。
    */
   function replaceDirectories(rootId, directories) {
-    const result = inTransaction(() => {
-      const remove = prepare('DELETE FROM dirs WHERE root_id=?');
-      const insert = prepare('INSERT INTO dirs (root_id, rel_path, mtime, sort_index) VALUES (?, ?, ?, ?) '
-        + 'ON CONFLICT(root_id, rel_path) DO UPDATE SET mtime=excluded.mtime, sort_index=excluded.sort_index');
-      if (!remove || !insert) return 0;
-      remove.run(rootId);
-      let count = 0;
-      for (let i = 0; i < directories.length; i += 1) {
-        const dir = directories[i];
-        if (!dir) continue;
-        insert.run(rootId, toText(dir.rel), toInt(dir.mtime), i);
-        count += 1;
-      }
-      return count;
-    });
-    return toInt(result);
+    const remove = prepare('DELETE FROM dirs WHERE root_id=?');
+    const insert = prepare('INSERT INTO dirs (root_id, rel_path, mtime, sort_index) VALUES (?, ?, ?, ?) '
+      + 'ON CONFLICT(root_id, rel_path) DO UPDATE SET mtime=excluded.mtime, sort_index=excluded.sort_index');
+    remove.run(rootId);
+    let count = 0;
+    for (let i = 0; i < directories.length; i += 1) {
+      const dir = directories[i];
+      if (!dir) continue;
+      insert.run(rootId, toText(dir.rel), toInt(dir.mtime), i);
+      count += 1;
+    }
+    return count;
+  }
+
+  /**
+   * 全部批次成功后，每个在册路径都已占据本轮清单里的 sort_index（它也参与 UPSERT 比较）。
+   * 增量扫描中未改写的行仍带有旧代号，按该位置核对路径即可复用现有清单，无需再建整根路径集合。
+   * @param {number} rootId 曲库根 id。
+   * @param {number} savedAt 本轮扫描代号。
+   * @param {Array<object>} files 完整扫描清单。
+   * @returns {number} 删除条数。
+   */
+  function pruneIncrementalFiles(rootId, savedAt, files) {
+    const candidates = prepare('SELECT id, rel_path, sort_index FROM files WHERE root_id=? AND seen_at<>?');
+    const staleIds = [];
+    for (const row of candidates.iterate(rootId, savedAt)) {
+      const entry = files[row.sort_index];
+      if (!entry || toText(entry.rel) !== row.rel_path) staleIds.push(row.id);
+    }
+    // 先读完游标再改同一张表，避免迭代过程中跳行。
+    const remove = prepare('DELETE FROM files WHERE root_id=? AND id=?');
+    let removed = 0;
+    for (const id of staleIds) removed += remove.run(rootId, id).changes;
+    return removed;
   }
 
   /**
    * 同步一次扫描结果。分批提交并在批间让出事件循环，几万条写入不会卡住主进程 IPC。
-   * 指纹未变的行保留已解析元数据；未被本次扫描标记的行按删除清理（截断扫描不清理，避免把没遍历到的文件当成删除）。
+   * 指纹未变的行保留已解析元数据。仅对完整且非空的清单清理已删除文件。
    * @param {object} payload 归一化后的扫描结果。
    * @returns {Promise<object>} 同步统计。
    */
@@ -583,6 +599,9 @@ function createLocalLibraryStore(options) {
     const files = Array.isArray(input.files) ? input.files : [];
     const directories = Array.isArray(input.directories) ? input.directories : [];
     const truncated = !!input.truncated;
+    // Node 22.13 之前缺少流式游标，沿用逐行标记和按代号清理的路径。
+    const incremental = input.scanMode === 'incremental' && !truncated
+      && typeof sqlite.StatementSync?.prototype.iterate === 'function';
     const rootId = ensureRootId(folderPath);
     if (!rootId) return { ok: false, error: openError || 'LOCAL_LIBRARY_DB_ROOT_FAILED' };
     // 必须先有 rootId 才能取本轮时间戳：它是清理用的扫描代号，要保证与这个根里已有的 seen_at 都不同。
@@ -594,7 +613,7 @@ function createLocalLibraryStore(options) {
     for (let start = 0; start < files.length; start += LOCAL_LIBRARY_SYNC_BATCH_SIZE) {
       const end = Math.min(files.length, start + LOCAL_LIBRARY_SYNC_BATCH_SIZE);
       const written = inTransaction(() => {
-        const upsert = prepare(FILE_UPSERT_SQL);
+        const upsert = prepare(incremental ? FILE_INCREMENTAL_UPSERT_SQL : FILE_UPSERT_SQL);
         if (!upsert) return null;
         let count = 0;
         for (let i = start; i < end; i += 1) {
@@ -619,32 +638,29 @@ function createLocalLibraryStore(options) {
       if (end < files.length) await yieldStoreTurn();
     }
 
-    const dirCount = replaceDirectories(rootId, directories);
-    let removed = 0;
-    if (!truncated && stored) {
-      const pruned = inTransaction(() => {
-        const remove = prepare('DELETE FROM files WHERE root_id=? AND seen_at<>?');
-        return remove ? toInt(remove.run(rootId, savedAt).changes) : 0;
-      });
-      removed = toInt(pruned);
-    }
     const signature = stored + '|' + audio + '|' + totalSize + '|' + maxMtime;
-    inTransaction(() => {
-      const update = prepare('UPDATE roots SET path_key=?, signature=?, scan_mode=?, truncated=?, file_count=?, audio_count=?, dir_count=?, saved_at=? WHERE id=?');
-      if (update) {
-        update.run(normalizeStorePathKey(folderPath), signature, toText(input.scanMode), toFlag(truncated),
-          stored, audio, dirCount, savedAt, rootId);
+    const summary = inTransaction(() => {
+      const dirCount = replaceDirectories(rootId, directories);
+      let removed = 0;
+      if (!truncated && stored) {
+        removed = incremental
+          ? pruneIncrementalFiles(rootId, savedAt, files)
+          : prepare('DELETE FROM files WHERE root_id=? AND seen_at<>?').run(rootId, savedAt).changes;
       }
-      return true;
+      const update = prepare('UPDATE roots SET path_key=?, signature=?, scan_mode=?, truncated=?, file_count=?, audio_count=?, dir_count=?, saved_at=? WHERE id=?');
+      update.run(normalizeStorePathKey(folderPath), signature, toText(input.scanMode), toFlag(truncated),
+        stored, audio, dirCount, savedAt, rootId);
+      return { dirCount, removed };
     });
+    if (!summary) return { ok: false, error: openError || 'LOCAL_LIBRARY_DB_SYNC_FAILED' };
     return {
       ok: true,
       rootId: rootId,
       folderPath: folderPath,
       total: stored,
       audio: audio,
-      directories: dirCount,
-      removed: removed,
+      directories: summary.dirCount,
+      removed: summary.removed,
       truncated: truncated,
       signature: signature,
       savedAt: savedAt,
@@ -667,7 +683,7 @@ function createLocalLibraryStore(options) {
   /**
    * 读取整根曲库。按 sort_index 有序返回原始行，调用方一次遍历即可同时组出快照与索引。
    * @param {string} folderPath 曲库根路径。
-   * @param {{snapshot?:boolean}=} options 已持有扫描结果时可以只读取保存的歌曲索引。
+   * @param {{snapshot?:boolean,index?:boolean}=} options 可单独读取歌曲索引或扫描快照。
    * @returns {object} 曲库行与根信息。
    */
   function loadRoot(folderPath, options) {
@@ -676,7 +692,10 @@ function createLocalLibraryStore(options) {
     if (!row) return { ok: false, error: 'LOCAL_LIBRARY_DB_ROOT_MISSING' };
     const rootId = toInt(row.id);
     const wantSnapshot = !options || options.snapshot !== false;
-    const select = prepare(wantSnapshot ? FILE_SELECT_SQL : FILE_SAVED_INDEX_SELECT_SQL);
+    let selectSql = FILE_SELECT_SQL;
+    if (!wantSnapshot) selectSql = FILE_SAVED_INDEX_SELECT_SQL;
+    else if (options && options.index === false) selectSql = FILE_SNAPSHOT_SELECT_SQL;
+    const select = prepare(selectSql);
     const dirSelect = wantSnapshot ? prepare('SELECT rel_path, mtime FROM dirs WHERE root_id=? ORDER BY sort_index ASC') : null;
     if (!select || (wantSnapshot && !dirSelect)) return { ok: false, error: openError || 'SQLITE_UNAVAILABLE' };
     const files = select.all(rootId) || [];
